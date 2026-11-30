@@ -139,14 +139,18 @@ func proxyLANPrefixes() []netip.Prefix {
 
 func proxyMagicDNSAddresses(nm *netmap.NetworkMap, hostname string) []netip.Addr {
 	hostname = strings.ToLower(strings.TrimSuffix(hostname, "."))
+	// A bare name is shorthand for a name under this tailnet's own suffix. A
+	// node shared in from another tailnet keeps that tailnet's suffix and is
+	// named by its owner, so it must only answer to its full name.
+	_, suffix, _ := strings.Cut(strings.ToLower(strings.TrimSuffix(nm.SelfName(), ".")), ".")
 	var ips []netip.Addr
 	add := func(node tailcfg.NodeView) {
 		if !node.Valid() {
 			return
 		}
 		fqdn := strings.ToLower(strings.TrimSuffix(node.Name(), "."))
-		short, _, _ := strings.Cut(fqdn, ".")
-		if hostname != fqdn && hostname != short {
+		short, nodeSuffix, _ := strings.Cut(fqdn, ".")
+		if hostname != fqdn && (hostname != short || nodeSuffix != suffix) {
 			return
 		}
 		for _, addr := range node.Addresses().All() {

@@ -66,6 +66,7 @@ func TestProxyPolicyRejectsUnapprovedAndUnsafeRoutes(t *testing.T) {
 
 func TestProxyMagicDNSUsesAuthoritativeAddresses(t *testing.T) {
 	nm := proxyPolicyMap()
+	nm.SelfNode = (&tailcfg.Node{ID: 99, Name: "laptop.example.ts.net.", Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.0.9/32")}}).View()
 	for _, name := range []string{"router", "router.example.ts.net", "ROUTER.EXAMPLE.TS.NET."} {
 		got := proxyMagicDNSAddresses(nm, name)
 		if len(got) != 1 || got[0] != netip.MustParseAddr("100.64.0.2") {
@@ -100,5 +101,28 @@ func TestProxyExtraDNSRecordsUseExactNamesAndValidatedDestinations(t *testing.T)
 	}
 	if allowed, _ := proxyIPAllowed(nm, &ipn.Prefs{WantRunning: true, RouteAll: true}, local[0], nil); allowed {
 		t.Fatal("unsafe extra record bypassed destination validation")
+	}
+}
+
+func TestProxyMagicDNSShortNameStaysInOwnTailnet(t *testing.T) {
+	node := func(id tailcfg.NodeID, name, ip string) tailcfg.NodeView {
+		return (&tailcfg.Node{ID: id, Name: name, Addresses: []netip.Prefix{netip.MustParsePrefix(ip + "/32")}}).View()
+	}
+	own, foreign := netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("100.99.0.66")
+	nm := &netmap.NetworkMap{
+		SelfNode: node(1, "laptop.own-tailnet.ts.net.", "100.64.0.1"),
+		Peers: []tailcfg.NodeView{
+			node(2, "nas.other-tailnet.ts.net.", foreign.String()), // shared in from another tailnet
+			node(3, "nas.own-tailnet.ts.net.", own.String()),
+		},
+	}
+	if got := proxyMagicDNSAddresses(nm, "nas"); len(got) != 1 || got[0] != own {
+		t.Fatalf("bare name resolved to %v; want only %v", got, own)
+	}
+	if got := proxyMagicDNSAddresses(nm, "NAS.other-tailnet.ts.net."); len(got) != 1 || got[0] != foreign {
+		t.Fatalf("shared node's full name resolved to %v; want %v", got, foreign)
+	}
+	if got := proxyMagicDNSAddresses(nm, "laptop"); len(got) != 1 || got[0] != netip.MustParseAddr("100.64.0.1") {
+		t.Fatalf("own bare name resolved to %v", got)
 	}
 }
