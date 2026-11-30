@@ -199,6 +199,13 @@ func printBrowserInstallResult(width int, result BrowserInstallResult) {
 	}
 }
 
+// inheritedTailscaleLoginEnv lists the variables tsnet falls back to for the
+// control server and for non-interactive registration.
+var inheritedTailscaleLoginEnv = []string{
+	"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CONTROL_URL",
+	"TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE",
+}
+
 // sanitizeNativeHostEnvironment removes browser-injected environment values
 // that are unusable by a native messaging host. Some security products set
 // SSLKEYLOGFILE to a protected virtual path in Firefox child processes, and
@@ -206,6 +213,14 @@ func printBrowserInstallResult(width int, result BrowserInstallResult) {
 // path with the same access Tailscale requires and preserve it when usable so
 // an intentionally configured TLS key log still works.
 func sanitizeNativeHostEnvironment() {
+	// tsnet reads these as defaults for a profile with no saved settings. A
+	// browser started from a shell that exports them (CI and development
+	// machines commonly do) would otherwise enrol the browser's node with that
+	// key, on that server, at the first init and with no login step.
+	for _, name := range inheritedTailscaleLoginEnv {
+		_ = os.Unsetenv(name)
+	}
+
 	const sslKeyLogFile = "SSLKEYLOGFILE"
 	path := os.Getenv(sslKeyLogFile)
 	if path == "" {

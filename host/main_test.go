@@ -18,6 +18,20 @@ func TestSanitizeNativeHostEnvironment(t *testing.T) {
 		}
 	})
 
+	t.Run("clears inherited Tailscale login variables", func(t *testing.T) {
+		for _, name := range inheritedTailscaleLoginEnv {
+			t.Setenv(name, "inherited")
+		}
+
+		sanitizeNativeHostEnvironment()
+
+		for _, name := range inheritedTailscaleLoginEnv {
+			if value, ok := os.LookupEnv(name); ok {
+				t.Errorf("%s still set to %q; want unset", name, value)
+			}
+		}
+	})
+
 	t.Run("preserves usable SSL key log path", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "keys.log")
 		t.Setenv("SSLKEYLOGFILE", path)
