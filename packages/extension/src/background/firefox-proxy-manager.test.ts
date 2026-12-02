@@ -28,14 +28,14 @@ describe("FirefoxProxyManager", () => {
       pm.setProxySession(null);
       pm.apply(baseState());
       expect(pm.listener({ url: "http://100.64.0.2/" })).toEqual([
-        { type: "socks", host: "127.0.0.1", port: 1, proxyDNS: true }, null,
+        { type: "https", host: "127.0.0.1", port: 1 }, null,
       ]);
       pm.setProxySession({ port: 1055, username: "fixture", password: "fixture-credential-".repeat(3) });
       pm.apply(baseState());
       expect(first(pm, "http://100.64.0.2/").port).toBe(1055);
       pm.setProxySession(null);
       expect(pm.listener({ url: "http://100.64.0.2/" })).toEqual([
-        { type: "socks", host: "127.0.0.1", port: 1, proxyDNS: true }, null,
+        { type: "https", host: "127.0.0.1", port: 1 }, null,
       ]);
     });
 
@@ -202,7 +202,7 @@ describe("FirefoxProxyManager", () => {
       const disconnected = protection.decorate(baseState({ hostConnected: false, proxyPort: null, proxyEnabled: false, backendState: "NoState" }));
       pm.apply(disconnected);
       expect(pm.listener({ url: "https://8.8.8.8/" })).toEqual([
-        { type: "socks", host: "127.0.0.1", port: 1, proxyDNS: true }, null,
+        { type: "https", host: "127.0.0.1", port: 1 }, null,
       ]);
       expect(first(pm, "https://example.com/")).toEqual({ type: "direct" });
 
@@ -210,7 +210,7 @@ describe("FirefoxProxyManager", () => {
       expect(first(pm, "https://8.8.8.8/")).toEqual({ type: "direct" });
       pm.setProxySession(null);
       expect(pm.listener({ url: "https://8.8.8.8/" })).toEqual([
-        { type: "socks", host: "127.0.0.1", port: 1, proxyDNS: true }, null,
+        { type: "https", host: "127.0.0.1", port: 1 }, null,
       ]);
     });
 
@@ -257,7 +257,7 @@ describe("FirefoxProxyManager", () => {
       pm.apply(protection.decorate(baseState({ hostConnected: false, proxyPort: null, proxyEnabled: false, backendState: "NoState" })));
       for (const url of ["http://[fd00:1:2::5]/", "http://[fd00:3::ffff]/", "http://[fd00:4::9]/", "http://10.0.0.5/"]) {
         expect(pm.listener({ url })).toEqual([
-          { type: "socks", host: "127.0.0.1", port: 1, proxyDNS: true }, null,
+          { type: "https", host: "127.0.0.1", port: 1 }, null,
         ]);
       }
       expect(first(pm, "https://example.com/")).toEqual({ type: "direct" });
@@ -420,7 +420,7 @@ describe("FirefoxProxyManager", () => {
 
   it("blocks requests before routing restoration completes", () => {
     expect(pm.listener({ url: "https://example.com/" })).toEqual([
-      { type: "socks", host: "127.0.0.1", port: 1, proxyDNS: true },
+      { type: "https", host: "127.0.0.1", port: 1 },
       null,
     ]);
   });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { baseState, makePeer } from "@tailchrome/shared/__test__/fixtures";
@@ -51,7 +51,7 @@ describe("ChromeProxyManager", () => {
       const set = vi.spyOn(chrome.proxy.settings, "set");
       pm.apply(baseState());
       const pac = (set.mock.calls.at(-1)![0].value as chrome.proxy.ProxyConfig).pacScript!.data!;
-      expect(pac).toContain("PROXY 127.0.0.1:1");
+      expect(pac).toContain("HTTPS 127.0.0.1:1");
       expect(pac).not.toContain("PROXY 127.0.0.1:1055");
       expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "blocked" }));
       pm.setProxySession({ port: 1055, username: "fixture", password: "fixture-credential-".repeat(3) });
@@ -310,13 +310,13 @@ describe("ChromeProxyManager", () => {
       await protection.restore();
       const disconnected = protection.decorate(baseState({ hostConnected: false, proxyPort: null, proxyEnabled: false, backendState: "NoState" }));
       const blocked = evalPAC(pm, disconnected);
-      expect(blocked("https://8.8.8.8/", "8.8.8.8")).toBe("PROXY 127.0.0.1:1");
+      expect(blocked("https://8.8.8.8/", "8.8.8.8")).toBe("HTTPS 127.0.0.1:1");
       expect(blocked("https://example.com/", "example.com")).toBe("DIRECT");
 
       const active = baseState({ routingPolicy: { ...disconnected.routingPolicy!, mode: "active", proxyPort: 1055 } });
       expect(evalPAC(pm, active)("https://8.8.8.8/", "8.8.8.8")).toBe("DIRECT");
       pm.setProxySession(null);
-      expect(evalPAC(pm, active)("https://8.8.8.8/", "8.8.8.8")).toBe("PROXY 127.0.0.1:1");
+      expect(evalPAC(pm, active)("https://8.8.8.8/", "8.8.8.8")).toBe("HTTPS 127.0.0.1:1");
     });
 
     it("executes IPv6 and mixed subnet routes before exit-domain split rules", () => {
@@ -358,7 +358,7 @@ describe("ChromeProxyManager", () => {
       await protection.restore();
       const route = evalPAC(pm, protection.decorate(baseState({ hostConnected: false, proxyPort: null, proxyEnabled: false, backendState: "NoState" })));
       for (const host of ["fd00:1:2::5", "[fd00:3::ffff]", "fd00:4::9", "10.0.0.5"]) {
-        expect(route(`http://${host}/`, host)).toBe("PROXY 127.0.0.1:1");
+        expect(route(`http://${host}/`, host)).toBe("HTTPS 127.0.0.1:1");
       }
       expect(route("https://example.com/", "example.com")).toBe("DIRECT");
     });
@@ -686,7 +686,7 @@ describe("ChromeProxyManager", () => {
         const originalHealth = report.mock.calls.at(-1)![0];
         expect(originalHealth.status).toBe("blocked");
         const applied = structuredClone(set.mock.calls[0]![0].value);
-        expect(applied.pacScript?.data).toContain("PROXY 127.0.0.1:1");
+        expect(applied.pacScript?.data).toContain("HTTPS 127.0.0.1:1");
         expect(applied.pacScript?.data).not.toContain("PROXY 127.0.0.1:1055");
 
         onError({ error: "net::ERR_TUNNEL_CONNECTION_FAILED", details: "", fatal: true });
@@ -831,9 +831,15 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     return new Function("host", "isInNet", "dnsDomainIs", `${config.pacScript!.data}; return FindProxyForURL("http://" + host + "/", host);`)(host, isInNet, (host: string, suffix: string) => host.endsWith(suffix));
   }
 
+  const probes = () => vi.mocked(fetch).mock.calls.filter(([url]) => !String(url).includes("?arm=")).length;
+
   function setup(state = baseState()) {
     const responses: Array<(value: { status: number }) => void> = [];
-    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => new Promise(resolve => { responses.push(resolve); })));
+    // Authentication probes stay pending for the test to answer; the token
+    // refresh that follows a successful apply is answered by the helper.
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => url.includes("?arm=")
+      ? Promise.resolve({ status: 204 })
+      : new Promise(resolve => { responses.push(resolve); })));
     let onError!: (details: { error: string; details: string; fatal: boolean }) => void;
     vi.spyOn(chrome.proxy.onProxyError, "addListener").mockImplementation(
       listener => { onError = listener; },
@@ -849,13 +855,14 @@ describe("Chrome proxy authentication routing bootstrap", () => {
   it("blocks protected routes until authentication completes, keeping ordinary traffic direct", async () => {
     const { report, responses } = setup();
     expect(currentRoute("tailchrome-proxy-auth.invalid")).toBe("PROXY 127.0.0.1:1055");
-    expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1");
+    expect(currentRoute("100.100.100.100")).toBe("HTTPS 127.0.0.1:1");
     expect(currentRoute("example.com")).toBe("DIRECT");
     expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "blocked" }));
     responses[0]!({ status: 204 });
     await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" }));
     expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1055");
-    expect(currentRoute("tailchrome-proxy-auth.invalid")).toBe("DIRECT");
+    // The reserved host keeps reaching the helper so the worker can re-arm.
+    expect(currentRoute("tailchrome-proxy-auth.invalid")).toBe("PROXY 127.0.0.1:1055");
   });
 
   it("keeps protected routes blocked when authentication fails", async () => {
@@ -866,8 +873,8 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     await vi.advanceTimersByTimeAsync(30000);
     expect(report).toHaveBeenLastCalledWith({ status: "unavailable", message: "Helper authentication failed — protected browsing is blocked." });
     manager.apply(baseState());
-    expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1");
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(currentRoute("100.100.100.100")).toBe("HTTPS 127.0.0.1:1");
+    expect(probes()).toBe(1);
   });
 
   it("blocks legacy IPv4 ranges while authentication is pending and excludes them after success", async () => {
@@ -875,8 +882,8 @@ describe("Chrome proxy authentication routing bootstrap", () => {
       ...policyFromState(baseState()), subnetCIDRs: ["10.0.0.0/24", "8.0.0.0/4"],
     } });
     const { report, responses } = setup(state);
-    expect(currentRoute("8.8.8.8")).toBe("PROXY 127.0.0.1:1");
-    expect(currentRoute("10.0.0.5")).toBe("PROXY 127.0.0.1:1");
+    expect(currentRoute("8.8.8.8")).toBe("HTTPS 127.0.0.1:1");
+    expect(currentRoute("10.0.0.5")).toBe("HTTPS 127.0.0.1:1");
     expect(currentRoute("example.com")).toBe("DIRECT");
     responses[0]!({ status: 204 });
     await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" }));
@@ -891,8 +898,8 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     } : {});
     const { manager, report, responses, onError } = setup(state);
     const connectionError = { error: "net::ERR_PROXY_CONNECTION_FAILED", details: "", fatal: true };
-    expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1");
-    if (mode === "exit node") expect(currentRoute("example.com")).toBe("PROXY 127.0.0.1:1");
+    expect(currentRoute("100.100.100.100")).toBe("HTTPS 127.0.0.1:1");
+    if (mode === "exit node") expect(currentRoute("example.com")).toBe("HTTPS 127.0.0.1:1");
 
     onError(connectionError);
     const pendingHealth = report.mock.calls.at(-1)![0];
@@ -904,7 +911,7 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1055");
     expect(currentRoute("example.com")).toBe(mode === "exit node" ? "PROXY 127.0.0.1:1055" : "DIRECT");
     manager.apply(state);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(probes()).toBe(1);
 
     // Once the real PAC is installed, connection errors must remain visible.
     onError(connectionError);
@@ -927,20 +934,21 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     onError(error);
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await vi.advanceTimersByTimeAsync(1000);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(probes()).toBe(2);
     expect(report).toHaveBeenLastCalledWith({ status: "blocked", message: "The proxy is unavailable — protected browsing is blocked." });
-    expect(currentRoute("sub.listed.test")).toBe("PROXY 127.0.0.1:1");
+    expect(currentRoute("sub.listed.test")).toBe("HTTPS 127.0.0.1:1");
     expect(currentRoute("other.test")).toBe("DIRECT");
     await vi.advanceTimersByTimeAsync(1999);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(probes()).toBe(2);
     await vi.advanceTimersByTimeAsync(1);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(probes()).toBe(3);
     expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "blocked" }));
     responses[1]!({ status: 204 });
     await vi.advanceTimersByTimeAsync(0);
     expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" });
     expect(currentRoute("sub.listed.test")).toBe("PROXY 127.0.0.1:1055");
-    expect(vi.getTimerCount()).toBe(0);
+    // Only the periodic token refresh remains; the connection check is gone.
+    expect(vi.getTimerCount()).toBe(1);
   });
 
   it("cancels a scheduled connection check when the user switches off", async () => {
@@ -951,7 +959,7 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     onError({ error: "net::ERR_PROXY_CONNECTION_FAILED", details: "", fatal: true });
     manager.clear();
     await vi.advanceTimersByTimeAsync(30000);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(probes()).toBe(1);
     expect(report).toHaveBeenLastCalledWith({ status: "inactive", message: "" });
     expect(currentRoute("100.100.100.100")).toBe("SYSTEM");
   });
@@ -967,7 +975,7 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     responses[0]!({ status: 204 });
     await vi.waitFor(() => expect(resumeGet).toBeTypeOf("function"));
 
-    expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1");
+    expect(currentRoute("100.100.100.100")).toBe("HTTPS 127.0.0.1:1");
     onError({ error: "net::ERR_PROXY_CONNECTION_FAILED", details: "", fatal: true });
     const pendingHealth = report.mock.calls.at(-1)![0];
     resumeGet!();
@@ -985,13 +993,138 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     expect(currentRoute("100.100.100.100")).toBe("SYSTEM");
   });
 
+  describe("stale helper port protection", () => {
+    // One Chrome PAC instance: the script is evaluated once at `loadedAt`.
+    function loadPAC(pac: string, loadedAt: number): (url: string, host: string) => string {
+      return new Function("isInNet", "dnsDomainIs", "Date", `${pac}; return FindProxyForURL;`)(
+        isInNet, (host: string, suffix: string) => host.endsWith(suffix), { now: () => loadedAt },
+      );
+    }
+    function installedPAC(): string {
+      let config!: chrome.proxy.ProxyConfig;
+      chrome.proxy.settings.get({ incognito: false }, details => { config = details.value; });
+      return config.pacScript!.data!;
+    }
+    const exitState = () => baseState({
+      exitNode: { id: "exit", hostname: "exit", dnsName: "exit.example.ts.net", online: true, location: null },
+      domainSplit: { mode: "bypass", domains: [] },
+    });
+    async function activate(state = exitState()) {
+      const context = setup(state);
+      context.responses[0]!({ status: 204 });
+      await vi.waitFor(() => expect(context.report).toHaveBeenLastCalledWith({ status: "active", message: "" }));
+      return context;
+    }
+
+    it("sends protected traffic to the closed endpoint when the browser loads the PAC in a later session", async () => {
+      await activate();
+      const pac = installedPAC();
+      expect(pac).not.toContain("__TAILCHROME_ARM_STAMP__");
+      const sameSession = loadPAC(pac, Date.now());
+      expect(sameSession("https://example.com/", "example.com")).toBe("PROXY 127.0.0.1:1055");
+      expect(sameSession("http://100.100.100.100/", "100.100.100.100")).toBe("PROXY 127.0.0.1:1055");
+
+      const nextStart = loadPAC(pac, Date.now() + 60_000);
+      expect(nextStart("https://example.com/", "example.com")).toBe("HTTPS 127.0.0.1:1");
+      expect(nextStart("http://100.100.100.100/", "100.100.100.100")).toBe("HTTPS 127.0.0.1:1");
+      expect(nextStart("http://device.example.ts.net/", "device.example.ts.net")).toBe("HTTPS 127.0.0.1:1");
+      // A clock set back before the stamp must not arm it either.
+      expect(loadPAC(pac, Date.now() - 60_000)("https://example.com/", "example.com")).toBe("HTTPS 127.0.0.1:1");
+    });
+
+    it("arms a rebuilt PAC only with this worker's token", async () => {
+      vi.useFakeTimers();
+      const { responses, report } = setup(exitState());
+      responses[0]!({ status: 204 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" });
+      // Applying the PAC arms it at once, in case Chrome was slow to load it.
+      expect(vi.mocked(fetch).mock.calls.at(-1)![0]).toContain("?arm=");
+      const rebuilt = loadPAC(installedPAC(), Date.now() + 60_000);
+      const probe = "tailchrome-proxy-auth.invalid";
+      expect(rebuilt(`http://${probe}/`, probe)).toBe("PROXY 127.0.0.1:1055");
+      expect(rebuilt(`http://${probe}/?arm=${"0".repeat(32)}`, probe)).toBe("PROXY 127.0.0.1:1055");
+      expect(rebuilt("https://example.com/", "example.com")).toBe("HTTPS 127.0.0.1:1");
+
+      vi.mocked(fetch).mockClear();
+      vi.mocked(fetch).mockResolvedValue({ status: 204 } as Response);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const armURL = vi.mocked(fetch).mock.calls[0]![0] as string;
+      expect(armURL).toMatch(/^http:\/\/tailchrome-proxy-auth\.invalid\/\?arm=[0-9a-f]{32}$/);
+      expect(rebuilt(armURL, probe)).toBe("PROXY 127.0.0.1:1055");
+      expect(rebuilt("https://example.com/", "example.com")).toBe("PROXY 127.0.0.1:1055");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("uses a different token in every worker lifetime", async () => {
+      await activate();
+      const first = installedPAC();
+      const { responses, report } = setup(exitState());
+      responses.at(-1)!({ status: 204 });
+      await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" }));
+      const token = (pac: string) => /indexOf\("([0-9a-f]{32})"\)/.exec(pac)![1];
+      expect(token(installedPAC())).not.toBe(token(first));
+    });
+
+    it("stops refreshing the token once protected routing is no longer applied", async () => {
+      vi.useFakeTimers();
+      const { manager, responses, onError } = setup(exitState());
+      responses[0]!({ status: 204 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.mocked(fetch).mockClear();
+      onError({ error: "net::ERR_PROXY_CONNECTION_FAILED", details: "", fatal: true });
+      manager.clear();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("never arms the blocked or authentication-pending PAC", () => {
+      setup(exitState());
+      const pending = installedPAC();
+      expect(pending).not.toContain("tailchromeArmed");
+      expect(loadPAC(pending, Date.now())("https://example.com/", "example.com")).toBe("HTTPS 127.0.0.1:1");
+    });
+
+    it("routes private windows through a setting Chrome does not persist", async () => {
+      const opened: Array<(window: { incognito: boolean }) => void> = [];
+      const mock = chrome as unknown as { windows?: unknown };
+      mock.windows = {
+        onCreated: { addListener: (listener: (window: { incognito: boolean }) => void) => { opened.push(listener); } },
+        getAll: (_query: unknown, callback: (windows: Array<{ incognito: boolean }>) => void) => callback([]),
+      };
+      onTestFinished(() => { delete mock.windows; });
+      const set = vi.spyOn(chrome.proxy.settings, "set");
+      const clear = vi.spyOn(chrome.proxy.settings, "clear");
+      const { manager } = await activate();
+      const privateCalls = () => set.mock.calls.filter(([details]) => details.scope === "incognito_session_only");
+      expect(privateCalls()).toHaveLength(0);
+
+      opened[0]!({ incognito: false });
+      expect(privateCalls()).toHaveLength(0);
+      opened[0]!({ incognito: true });
+      expect(privateCalls()).toHaveLength(1);
+      const pac = (privateCalls()[0]![0].value as chrome.proxy.ProxyConfig).pacScript!.data!;
+      expect(pac).not.toContain("tailchromeArmed");
+      expect(loadPAC(pac, Date.now() + 60_000)("https://example.com/", "example.com")).toBe("PROXY 127.0.0.1:1055");
+
+      // The mock rejects private scopes like Chrome without a private window,
+      // so nothing is left to clear and the next window sets the routes again.
+      manager.clear();
+      expect(clear.mock.calls.filter(([details]) => details.scope === "incognito_session_only")).toHaveLength(0);
+    });
+  });
+
   it("restarts authentication when credentials rotate at the same port", async () => {
     const { manager, report, responses } = setup();
     manager.setProxySession({ port: 1055, username: "user", password: "replacement" });
     manager.apply(baseState());
     responses[0]!({ status: 204 });
     await vi.waitFor(() => expect(responses).toHaveLength(2));
-    expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1");
+    expect(currentRoute("100.100.100.100")).toBe("HTTPS 127.0.0.1:1");
     responses[1]!({ status: 204 });
     await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" }));
   });

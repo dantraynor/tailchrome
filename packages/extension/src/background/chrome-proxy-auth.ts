@@ -71,6 +71,29 @@ export class ChromeProxyAuth {
     }
   }
 
+  // Re-arms a PAC instance Chrome rebuilt during this session. Only the PAC
+  // this worker installed recognises the token, and it routes this request to
+  // the helper whose session is current. A failure needs no handling here:
+  // an unreachable helper is reported through the proxy error listener.
+  async arm(port: number, token: string): Promise<void> {
+    if (!this.isReadyFor(port)) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      await fetch(`http://${PROXY_AUTH_PROBE_HOST}/?arm=${token}`, {
+        method: "HEAD",
+        credentials: "include",
+        cache: "no-store",
+        redirect: "error",
+        signal: controller.signal,
+      });
+    } catch {
+      // See above.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   readonly listener = (
     details: chrome.webRequest.OnAuthRequiredDetails,
     callback?: (response: chrome.webRequest.BlockingResponse) => void,

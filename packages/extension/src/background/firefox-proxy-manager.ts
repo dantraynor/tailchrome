@@ -32,7 +32,7 @@ import {
 } from "@tailchrome/shared/background/ipv6-subnets";
 
 export interface FirefoxProxyInfo {
-  type: "socks" | "direct";
+  type: "socks" | "https" | "direct";
   host?: string;
   port?: number;
   proxyDNS?: boolean;
@@ -166,13 +166,17 @@ export class FirefoxProxyManager {
 
     const credentials = this.mode === "active" ? this.session.credentialsFor(this.proxyPort) : undefined;
     const proxy: [FirefoxProxyInfo, null] = [
-      {
-        type: "socks",
-        host: "127.0.0.1",
-        port: credentials ? this.proxyPort : BLOCKED_PROXY_PORT,
-        proxyDNS: true,
-        ...credentials,
-      },
+      credentials
+        ? {
+            type: "socks",
+            host: "127.0.0.1",
+            port: this.proxyPort,
+            proxyDNS: true,
+            ...credentials,
+          }
+        // Blocked: a TLS proxy, so a local process listening on the reserved
+        // port is sent a handshake it cannot complete instead of host names.
+        : { type: "https", host: "127.0.0.1", port: BLOCKED_PROXY_PORT },
       null,
     ];
 

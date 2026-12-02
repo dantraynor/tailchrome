@@ -335,7 +335,7 @@ The shared package contains all the platform-agnostic logic. The extension packa
 | File                       | Purpose                                                                 |
 | -------------------------- | ----------------------------------------------------------------------- |
 | `chrome.ts`                | Chrome background bootstrap, durable reconnect timer, and proxy-auth wiring |
-| `chrome-proxy-manager.ts`  | Mandatory PAC generation, ownership verification, and fail-closed routing |
+| `chrome-proxy-manager.ts`  | Mandatory PAC generation, ownership verification, fail-closed routing, and PAC arming so a restored PAC never uses a previous helper's port |
 | `chrome-proxy-auth.ts`     | Per-helper HTTP proxy credentials and Chrome authentication callbacks     |
 | `firefox.ts`               | Firefox background bootstrap and alarm-based keepalive                    |
 | `firefox-proxy-manager.ts` | `proxy.onRequest` listener with authenticated, fail-closed SOCKS routing  |
@@ -449,6 +449,27 @@ Chrome uses a dynamically generated PAC (Proxy Auto-Config) script set via `chro
 3. **Otherwise** -> `DIRECT`.
 
 The Chrome PAC target is `PROXY 127.0.0.1:<port>`, with HTTP proxy authentication supplied by the background handler.
+
+Blocked routes use `HTTPS 127.0.0.1:1` in Chrome and an `https` proxy on the
+same port in Firefox. Nothing normally listens there, so requests fail. If a
+local process does listen (unprivileged processes can on macOS and Windows), the
+browser opens a TLS handshake that the listener cannot complete without a
+certificate the browser trusts for `127.0.0.1`, so no host name, URL, or request
+reaches it.
+
+Chrome persists the proxy setting across a browser restart, after the helper
+has exited and released its port. The PAC therefore only uses the helper port
+once armed. It arms itself when Chrome loads it within 1.5 seconds of the
+background worker installing it, and otherwise when it sees a request to the
+reserved probe host carrying a random token generated for that worker. A PAC
+that Chrome loads at the next browser start is neither, so protected requests
+go to the blocked endpoint until the worker installs a PAC for the new helper
+session. While routing is active the worker repeats the token request every few
+seconds, because Chrome rebuilds its PAC instance after a network change.
+Private windows have their own PAC instance that the worker cannot arm; when
+the extension is allowed in them, they receive the same routes through the
+`incognito_session_only` setting, which Chrome never writes to disk. A browser
+restarted within 1.5 seconds of the last routing change is not covered.
 
 Chrome [restricts which requests extension handlers can observe](https://developer.chrome.com/docs/extensions/reference/api/webRequest#concepts_and_usage),
 including requests initiated by other extensions. Before enabling protected
@@ -1102,7 +1123,7 @@ pull-request creation is unavailable.
 
 | Test File                       | Covers                                                     |
 | ------------------------------- | ---------------------------------------------------------- |
-| `chrome-proxy-manager.test.ts`  | PAC generation, mandatory blocked routing, ownership verification, and deduplication |
+| `chrome-proxy-manager.test.ts`  | PAC generation, mandatory blocked routing, ownership verification, deduplication, PAC arming, and private-window routes |
 | `chrome-proxy-auth.test.ts`     | Chrome HTTP proxy credential challenges and isolation                       |
 | `chrome.test.ts`                | Chrome bootstrap and PAC preservation across worker suspension              |
 | `firefox-proxy-manager.test.ts` | Authenticated/fail-closed SOCKS routing, DNS and split-tunnel decisions, direct mode, and no-fallback proxy chains |

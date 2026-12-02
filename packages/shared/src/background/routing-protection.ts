@@ -14,6 +14,9 @@ import {
 
 export const ROUTING_STORAGE_KEY = "routingProtectionV1";
 // Use a closed loopback endpoint, never a previous helper's reusable port.
+// Unprivileged processes can listen here on macOS and Windows, so browsers
+// must reach it as a TLS proxy: a listener without a trusted certificate for
+// 127.0.0.1 is then sent the handshake and nothing else.
 export const BLOCKED_PROXY_PORT = 1;
 
 type Snapshot = Omit<RoutingPolicy, "mode" | "proxyPort"> & { scope: string };

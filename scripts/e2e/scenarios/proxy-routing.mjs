@@ -32,7 +32,9 @@ export async function run({ openPopup, nativeHost, control }) {
           else resolve(
             details.value.mode === "pac_script" &&
             details.value.pacScript?.data.includes(`PROXY 127.0.0.1:${port}`) &&
-            !details.value.pacScript?.data.includes("tailchrome-proxy-auth.invalid"),
+            // Only the final PAC carries the arming state; the temporary
+            // authentication PAC sends protected routes to the closed endpoint.
+            details.value.pacScript?.data.includes("tailchromeArmed"),
           );
         });
       }),

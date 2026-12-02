@@ -7,6 +7,14 @@ const storageChangedListeners: Array<
 > = [];
 
 let proxyValue: unknown = { mode: "system" };
+// No private window is open in tests: Chrome rejects private-scope settings.
+function privateScope(scope: string | undefined, cb?: () => void): boolean {
+  if (!scope || scope === "regular") return false;
+  chromeMock.runtime.lastError = { message: "Can't modify incognito settings when no incognito window is open." };
+  cb?.();
+  chromeMock.runtime.lastError = null;
+  return true;
+}
 const chromeMock = {
   webRequest: { onAuthRequired: { addListener: vi.fn() } },
   action: {
@@ -22,12 +30,17 @@ const chromeMock = {
   proxy: {
     onProxyError: { addListener: (_fn: (details: unknown) => void) => {} },
     settings: {
-      set: (details: { value: unknown }, cb?: () => void) => {
+      set: (details: { value: unknown; scope?: string }, cb?: () => void) => {
+        if (privateScope(details.scope, cb)) return;
         proxyValue = details.value;
         cb?.();
       },
       get: (_details: unknown, cb: (details: unknown) => void) => cb({ value: proxyValue, levelOfControl: "controlled_by_this_extension" }),
-      clear: (_details: unknown, cb?: () => void) => { proxyValue = { mode: "system" }; cb?.(); },
+      clear: (details: { scope?: string }, cb?: () => void) => {
+        if (privateScope(details?.scope, cb)) return;
+        proxyValue = { mode: "system" };
+        cb?.();
+      },
       onChange: { addListener: (_fn: (details: unknown) => void) => {} },
     },
   },

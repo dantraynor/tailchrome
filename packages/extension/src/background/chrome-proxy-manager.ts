@@ -29,6 +29,20 @@ import {
 
 const INITIAL_PROBE_RETRY_MS = 1000;
 const MAX_PROBE_RETRY_MS = 30000;
+// Chrome keeps the last PAC across a restart, when the helper port it names
+// has been released and any local process may be listening on it. The PAC
+// therefore trusts that port only once armed: when Chrome loads it right after
+// this worker stamped it, or after seeing a request that carries its token.
+// A PAC loaded later (the next browser start, or a context Chrome rebuilds)
+// sends protected traffic to the closed endpoint until this worker re-arms it.
+// The window only has to cover Chrome compiling a PAC it was just handed; a
+// browser restarted inside it would still trust the previous port.
+const ARM_FRESH_MS = 1500;
+const REARM_INTERVAL_MS = 3000;
+const ARM_STAMP = "__TAILCHROME_ARM_STAMP__";
+// A TLS proxy on the reserved port: a local listener cannot present a trusted
+// certificate for it, so Chrome sends it nothing but the handshake.
+const BLOCKED_PROXY = `HTTPS 127.0.0.1:${BLOCKED_PROXY_PORT}`;
 
 export class ChromeProxyManager {
   private readonly auth = new ChromeProxyAuth();
@@ -39,11 +53,23 @@ export class ChromeProxyManager {
       this.sessionEpoch += 1;
       this.appliedKey = "";
       this.errorKey = "";
+      this.syncSession();
     }
   }
 
+  private readonly armToken = Array.from(
+    crypto.getRandomValues(new Uint8Array(16)),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
   private desired: chrome.proxy.ProxyConfig | null = null;
   private authPending: chrome.proxy.ProxyConfig | null = null;
+  // Private windows run a separate PAC instance this worker cannot arm. They
+  // get the same routes through a setting Chrome never persists.
+  private incognito: chrome.proxy.ProxyConfig | null = null;
+  private incognitoKey = "";
+  private incognitoOpen = false;
+  private installed: chrome.proxy.ProxyConfig | null = null;
+  private rearmTimer: ReturnType<typeof setTimeout> | undefined;
   private desiredKey = "";
   private appliedKey = "";
   private inFlight = false;
@@ -59,6 +85,9 @@ export class ChromeProxyManager {
 
   constructor() {
     chrome.proxy.settings.onChange.addListener((details) => {
+      // The private-window routes are this manager's own, applied after the
+      // regular setting; they must not be read as a change to it.
+      if (details.incognitoSpecific) return;
       this.changeEpoch += 1;
       if (this.inFlight || !this.desired) return;
       if (
@@ -73,7 +102,7 @@ export class ChromeProxyManager {
         });
       } else if (
         this.desired &&
-        !sameProxyConfig(details.value, this.desired)
+        !sameProxyConfig(details.value, this.installed ?? this.desired)
       ) {
         this.appliedKey = "";
         this.flush();
@@ -97,6 +126,7 @@ export class ChromeProxyManager {
       }
       this.errorKey = this.desiredKey;
       this.appliedKey = "";
+      this.syncSession();
       if (details.fatal && details.error === "net::ERR_PROXY_CONNECTION_FAILED" && this.desiredHealth.status === "active") {
         this.auth.invalidateReadiness();
         this.scheduleProbeRetry();
@@ -109,6 +139,18 @@ export class ChromeProxyManager {
           ? "The proxy is unavailable — protected browsing is blocked."
           : "Browser routing failed. Traffic may use your normal connection.",
       });
+    });
+    const privateWindowOpened = (): void => {
+      this.incognitoOpen = true;
+      this.incognitoKey = "";
+      this.syncSession();
+    };
+    chrome.windows?.onCreated.addListener((window) => {
+      if (window.incognito) privateWindowOpened();
+    });
+    // A restarted worker may find private windows already open.
+    chrome.windows?.getAll({}, (windows) => {
+      if (!chrome.runtime.lastError && windows.some((window) => window.incognito)) privateWindowOpened();
     });
   }
 
@@ -136,7 +178,7 @@ export class ChromeProxyManager {
             : "Connection unavailable — tailnet browsing is blocked.",
         }
       : { status: "active", message: "" };
-    const config = (proxyPort: number, probePort?: number): chrome.proxy.ProxyConfig => ({
+    const config = (proxyPort: number, probePort?: number, armed = false): chrome.proxy.ProxyConfig => ({
       mode: "pac_script",
       pacScript: {
         mandatory: true,
@@ -153,11 +195,13 @@ export class ChromeProxyManager {
           policy.shortNames,
           policy.dnsRoutes,
           probePort,
+          armed ? this.armToken : undefined,
         ),
       },
     });
-    this.desired = config(port);
+    this.desired = config(port, undefined, !blocked);
     this.authPending = blocked ? null : config(BLOCKED_PROXY_PORT, port);
+    this.incognito = blocked ? null : config(port);
     const nextKey = JSON.stringify(this.desired);
     if (nextKey !== this.desiredKey) {
       this.resetProbeRetry();
@@ -171,6 +215,7 @@ export class ChromeProxyManager {
     this.resetProbeRetry();
     this.desired = null;
     this.authPending = null;
+    this.incognito = null;
     if (this.desiredKey !== "clear") this.errorKey = "";
     this.desiredKey = "clear";
     this.desiredHealth = { status: "inactive", message: "" };
@@ -197,7 +242,43 @@ export class ChromeProxyManager {
     this.retryDelay = Math.min(this.retryDelay * 2, MAX_PROBE_RETRY_MS);
   }
 
+  private routed(): boolean {
+    return this.desired !== null && this.appliedKey === this.desiredKey &&
+      this.desiredHealth.status === "active";
+  }
+
+  // Keeps the session-scoped pieces in step with the regular PAC: the token
+  // refresh for PAC instances Chrome rebuilds, and the private-window routes.
+  private syncSession(): void {
+    const routed = this.routed();
+    if (!routed) {
+      clearTimeout(this.rearmTimer);
+      this.rearmTimer = undefined;
+    } else if (this.rearmTimer === undefined) {
+      this.rearmTimer = setTimeout(() => {
+        this.rearmTimer = undefined;
+        if (!this.routed()) return;
+        void this.auth.arm(this.activePort, this.armToken).then(() => this.syncSession());
+      }, REARM_INTERVAL_MS);
+    }
+    const value = routed ? this.incognito : null;
+    const key = value ? JSON.stringify(value) : "";
+    if (key === this.incognitoKey || (value && !this.incognitoOpen)) return;
+    this.incognitoKey = key;
+    const done = (): void => {
+      // No private window is open, or the extension is not allowed in them.
+      // Chrome drops the setting with the last private window; the next one
+      // to open re-applies it.
+      if (!chrome.runtime.lastError || !key || this.incognitoKey !== key) return;
+      this.incognitoKey = "";
+      this.incognitoOpen = false;
+    };
+    if (value) chrome.proxy.settings.set({ value, scope: "incognito_session_only" }, done);
+    else chrome.proxy.settings.clear({ scope: "incognito_session_only" }, done);
+  }
+
   private flush(): void {
+    this.syncSession();
     if (!this.desiredKey || this.inFlight || this.errorKey === this.desiredKey)
       return;
     if (this.appliedKey === this.desiredKey) {
@@ -212,7 +293,14 @@ export class ChromeProxyManager {
     if (warming) this.authRoutingPending = true;
     // During authentication only our reserved probe destination reaches the
     // helper. All other protected routes retain their fail-closed behavior.
-    const value = warming ? this.authPending : this.desired;
+    const template = warming ? this.authPending : this.desired;
+    const value = template && {
+      ...template,
+      pacScript: {
+        ...template.pacScript,
+        data: template.pacScript!.data!.replace(ARM_STAMP, String(Date.now())),
+      },
+    };
     const fail = (message: string, status: RoutingHealth["status"] = "unavailable"): void => {
       this.appliedKey = "";
       // Keep reentrant state notifications from immediately retrying a rejection.
@@ -303,6 +391,10 @@ export class ChromeProxyManager {
             this.authRoutingPending = false;
             this.resetProbeRetry();
             this.appliedKey = key;
+            // Chrome can hold a new PAC back for a moment (it does after a
+            // network change), past the point where it would arm itself.
+            if (this.routed()) void this.auth.arm(port, this.armToken);
+            this.syncSession();
             if (key === this.desiredKey) this.report(this.desiredHealth);
             this.inFlight = false;
             if (key !== this.desiredKey) this.flush();
@@ -310,6 +402,7 @@ export class ChromeProxyManager {
         };
         verify();
       };
+      this.installed = value;
       if (value) chrome.proxy.settings.set({ value, scope: "regular" }, done);
       else chrome.proxy.settings.clear({ scope: "regular" }, done);
     });
@@ -325,8 +418,14 @@ export class ChromeProxyManager {
     shortNames: string[],
     dnsRoutes: string[],
     probePort?: number,
+    armToken?: string,
   ): string {
-    const proxy = `PROXY 127.0.0.1:${port}`;
+    const helper = `PROXY 127.0.0.1:${port}`;
+    const proxy = port === BLOCKED_PROXY_PORT
+      ? `"${BLOCKED_PROXY}"`
+      : armToken
+        ? `tailchromeArmed ? "${helper}" : "${BLOCKED_PROXY}"`
+        : `"${helper}"`;
     const ipv6Subnets = subnets.map(parseIPv6CIDR)
       .filter((subnet): subnet is IPv6Subnet => subnet !== null);
 
@@ -334,7 +433,7 @@ export class ChromeProxyManager {
       .map((cidr) => {
         const parsed = parseCIDR(cidr, "string");
         if (!parsed) return null;
-        return `    if (isIPv4 && isInNet(host, "${parsed.network}", "${parsed.mask}")) return "${proxy}";`;
+        return `    if (isIPv4 && isInNet(host, "${parsed.network}", "${parsed.mask}")) return proxy;`;
       })
       .filter((line): line is string => line !== null)
       .join("\n");
@@ -364,11 +463,20 @@ export class ChromeProxyManager {
       catchAll = "  return proxy;";
     }
 
-    return `${ipv6Subnets.length ? ipv6SubnetPACSource(ipv6Subnets) + "\n" : ""}function FindProxyForURL(url, host) {
-${probePort ? `  if (host === "${PROXY_AUTH_PROBE_HOST}") return "PROXY 127.0.0.1:${probePort}";` : ""}
+    const arming = armToken
+      ? `var tailchromeArmed = (function () { var age = Date.now() - ${ARM_STAMP}; return age >= 0 && age < ${ARM_FRESH_MS}; })();\n`
+      : "";
+    const probe = armToken
+      ? `  if (host === "${PROXY_AUTH_PROBE_HOST}") { if (url.indexOf("${armToken}") !== -1) tailchromeArmed = true; return "${helper}"; }`
+      : probePort
+        ? `  if (host === "${PROXY_AUTH_PROBE_HOST}") return "PROXY 127.0.0.1:${probePort}";`
+        : "";
+
+    return `${arming}${ipv6Subnets.length ? ipv6SubnetPACSource(ipv6Subnets) + "\n" : ""}function FindProxyForURL(url, host) {
+${probe}
   host = host.toLowerCase().replace(/\\.$/, "");
   if (host.charAt(0) === "[" && host.charAt(host.length - 1) === "]") host = host.slice(1, -1);
-  var proxy = "${proxy}";
+  var proxy = ${proxy};
   var isIPv4 = /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host);
 
   if (host === "${TAILSCALE_SERVICE_IP}") return proxy;
