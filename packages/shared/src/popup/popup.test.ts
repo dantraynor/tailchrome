@@ -226,6 +226,66 @@ describe("WebRTC leak notice", () => {
   });
 });
 
+describe("private windows notice", () => {
+  const unrouted = (stateVersion: number) =>
+    baseState({
+      stateVersion,
+      selectedExitNodeID: "exit-1",
+      privateWindowAccess: false,
+    });
+
+  it("says private windows bypass the exit node and opens the Chromium extension settings", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    (chrome.runtime as unknown as { id: string }).id = "extension-id";
+    const create = vi.spyOn(chrome.tabs, "create");
+    try {
+      render(unrouted(400));
+
+      const notice = document.querySelector("#root .routing-notice")!;
+      expect(notice.textContent).toContain(
+        "Private windows are not routed through the exit node",
+      );
+      notice.querySelector("button")!.click();
+      expect(create).toHaveBeenCalledWith({
+        url: "chrome://extensions/?id=extension-id",
+      });
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it("gives instructions instead of a button on Firefox", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const manifest = vi.spyOn(chrome.runtime, "getManifest").mockReturnValue({
+      version: "0.1.13",
+      browser_specific_settings: { gecko: { id: "tailchrome@example" } },
+    } as unknown as chrome.runtime.Manifest);
+    try {
+      render(unrouted(410));
+
+      const notice = document.querySelector("#root .routing-notice")!;
+      expect(notice.textContent).toContain(
+        "Private windows are not routed through the exit node",
+      );
+      expect(notice.textContent).toContain("Run in Private Windows");
+      expect(notice.querySelector("button")).toBeNull();
+    } finally {
+      manifest.mockRestore();
+    }
+  });
+
+  it("is hidden once access is granted or no exit node is selected", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    render(unrouted(420));
+    render({ ...unrouted(421), privateWindowAccess: true });
+    expect(document.querySelector("#root .routing-notice")).toBeNull();
+
+    render(unrouted(422));
+    render({ ...unrouted(423), selectedExitNodeID: null });
+    expect(document.querySelector("#root .routing-notice")).toBeNull();
+  });
+});
+
 describe("non-blocking helper version notice", () => {
   it("renders above the normal view and can be dismissed for the popup session", () => {
     document.body.innerHTML = '<div id="root"></div>';

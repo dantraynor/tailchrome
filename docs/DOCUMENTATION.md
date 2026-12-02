@@ -111,7 +111,7 @@ Each browser profile has its own Tailscale identity. Different profiles can use 
 
 - Browse tailnet devices by IP or MagicDNS name from the browser.
 - Each browser profile has its own Tailscale node and identity.
-- Route all browser traffic through any exit node on your tailnet. When a suitable Mullvad exit exists, the picker shows a Recommended row labeled "Best available Mullvad VPN".
+- Route the browser profile's web traffic through any exit node on your tailnet, within the limits listed under [Proxy Scope](#proxy-scope). When a suitable Mullvad exit exists, the picker shows a Recommended row labeled "Best available Mullvad VPN".
 - Per-profile split tunneling with Bypass and Only domain rules. Rules match suffixes and apply after mandatory Tailscale routes (MagicDNS, 100.64.0.0/10, subnet routes), so tailnet traffic is unchanged.
 - MagicDNS resolves tailnet device names.
 - Split DNS uses nameservers from Tailscale or Headscale, including nameservers reached through subnet routes.
@@ -144,7 +144,7 @@ Each browser profile has its own Tailscale identity. Different profiles can use 
 
 ### UX
 
-- The extension icon shows online, offline, or warning state, with a text badge when an exit node is active. Experimental-build notices do not change connected or exit-node badges. Helper and routing failures still show warnings.
+- The extension icon shows online, offline, or warning state, with a text badge when an exit node is active. Experimental-build notices do not change connected or exit-node badges. Helper and routing failures still show warnings. A selected exit node that private windows bypass shows the same warning while the node is running.
 - Reconnect to the native host with exponential backoff (1s base, 30s max).
 - After a package install, helper discovery retries on a session-persisted schedule. Current-user registration repair is offered only if discovery still fails.
 - Missing registration, permission denial, startup failure, unexpected stop, helper-reported errors, and explicit protocol incompatibility each have distinct recovery copy.
@@ -275,11 +275,12 @@ The shared package contains all the platform-agnostic logic. The extension packa
 | `native-host.ts` | Serialized native-host connection lifecycle, typed connection events, evidence-based disconnect classification, and exponential reconnect backoff |
 | `state-store.ts` | `StateStore` with no-op deduplication, subscriptions, and native status mapping |
 | `../helper-diagnostics.ts` | Pure diagnostic sanitizer, allowlist, bounds, and local report formatter |
-| `badge-manager.ts` | Extension icon/badge updates for online, offline, warning, and exit-node states |
+| `badge-manager.ts` | Extension icon/badge updates for online, offline, warning (including private windows bypassing the exit node), and exit-node states |
 | `proxy-utils.ts` | IPv4/CIDR helpers, MagicDNS/split-domain sanitization, subnet collection, and proxy decisions |
 | `ipv6-subnets.ts` | IPv6 literal/CIDR validation and a shared subnet matcher for Firefox and generated Chrome PAC scripts |
 | `routing-protection.ts` | Persisted, account-scoped routing policy and fail-closed behavior across helper or worker restarts |
 | `webrtc-protection.ts` | Sets and clears the browser's WebRTC IP handling policy while an exit node is selected, and reports why it could not |
+| `private-windows.ts` | Reads whether the extension may run in private windows and whether a selected exit node is bypassed there |
 | `proxy-session.ts` | In-memory helper proxy credentials and authenticated session handoff to browser-specific managers |
 | `domain-split.ts` | Split-tunneling config storage and normalization |
 | `auto-connect.ts` | Auto-connect preference, per-session handled flag, and session connection intent (`wantRunning` init hint) |
@@ -510,6 +511,8 @@ Both browsers exclude new IPv4 and IPv6 subnet routes that overlap the helper's 
 The popup reports routing failures separately from the Tailscale connection. Choose **Disconnect and browse normally** to release protection when the helper cannot respond.
 
 **WebRTC:** WebRTC can send UDP directly, outside any browser proxy, which lets a page learn the real public IP address. While an exit node is selected and the optional `privacy` permission is granted, the background sets `privacy.network.webRTCIPHandlingPolicy` to `disable_non_proxied_udp`, then reads the setting back. It clears its setting (rather than writing a saved value) as soon as no exit node is selected, including after disconnect, logout, or a switch to an account without one. The setting is re-applied at background start-up and when the permission is granted or revoked. The popup asks for the permission the first time an exit node is selected. If it is declined, the exit node is still selected and the popup keeps a warning with an **Allow WebRTC protection** button. The same warning appears, with the reason, when another extension or a browser policy controls the setting or the browser rejects it.
+
+**Private windows:** Unless the user allows the extension in private windows (Chrome **Allow in Incognito**, Firefox **Run in Private Windows**), those windows ignore the extension's proxy configuration and connect directly. The background reads `extension.isAllowedIncognitoAccess()` at start-up, when the popup opens, and when routing changes, because the browser sends no event for this toggle. While an exit node is selected without that access, the popup says that private windows are not routed and the toolbar shows the warning icon and `!` badge; blocked, offline, login, and starting states keep their own indicators. On Chromium the popup links to `chrome://extensions/?id=<id>`. Firefox does not let extensions open `about:addons`, so the popup gives instructions instead.
 
 ---
 
@@ -824,6 +827,7 @@ tailchrome/
 |       |   |   +-- proxy-utils.ts    # IP/CIDR/DNS utilities
 |       |   |   +-- routing-protection.ts # Persisted fail-closed routing policy
 |       |   |   +-- webrtc-protection.ts # WebRTC policy while an exit node is selected
+|       |   |   +-- private-windows.ts # Private-window access check
 |       |   |   +-- proxy-session.ts  # Authenticated helper proxy session
 |       |   |   +-- timer-service.ts  # Timer abstraction
 |       |   |   +-- chrome-alarm-timer-service.ts # MV3 durable reconnect timeout
@@ -1118,6 +1122,7 @@ pull-request creation is unavailable.
 | `proxy-utils.test.ts`              | IP conversion, CIDR parsing, MagicDNS sanitization, subnet collection                                          |
 | `routing-protection.test.ts`       | Persisted routing snapshots, account scoping, fail-closed transitions, and explicit release                    |
 | `webrtc-protection.test.ts`        | WebRTC policy set/clear, optional permission grant and revocation, and settings controlled elsewhere           |
+| `private-windows.test.ts`          | Private-window access check and the unrouted-exit-node condition                                               |
 | `proxy-session.test.ts`            | Helper proxy credential lifecycle and session replacement                                                       |
 | `auto-connect.test.ts`             | Backend eligibility, local preference, session handled flag, and persisted connection intent                    |
 | `timer-service.test.ts`            | Timer abstraction contract                                                                                     |
@@ -1301,6 +1306,9 @@ a signing failure. See
 ### Proxy Scope
 
 - Only browser traffic is proxied -- system networking is never modified
+- Private (incognito) windows are proxied only when the extension is allowed in them; otherwise they connect directly and the popup and toolbar warn while an exit node is selected
+- WebRTC is kept from sending UDP around the proxy only while an exit node is selected and the optional `privacy` permission is granted
+- The browser's own background services (updates, Safe Browsing, sign-in) are outside any extension's control and may not use the proxy
 - The proxy binds to `127.0.0.1` only (not exposed to the network)
 - Suspending Chrome's MV3 worker does not clear Tailchrome's mandatory PAC.
   Chrome removes its proxy setting only when Tailchrome's effective policy

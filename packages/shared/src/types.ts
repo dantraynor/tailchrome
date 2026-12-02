@@ -230,6 +230,8 @@ export interface TailscaleState {
   routingPolicy?: RoutingPolicy;
   routingHealth?: RoutingHealth;
   webrtcHealth?: WebRTCHealth;
+  /** False when the browser keeps the extension out of private (incognito) windows. */
+  privateWindowAccess?: boolean;
   selectedExitNodeID?: string | null;
   /** Monotonically increasing counter, incremented on every state update. */
   stateVersion: number;

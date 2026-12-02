@@ -47,6 +47,69 @@ describe("BadgeManager", () => {
     });
   });
 
+  describe("private windows bypassing the exit node", () => {
+    const exitNode = { id: "exit1", hostname: "exit-node", dnsName: "exit-node.example.ts.net.", location: null, online: true };
+    const unrouted = () => baseState({
+      exitNode,
+      selectedExitNodeID: "exit1",
+      routingHealth: { status: "active", message: "" },
+      privateWindowAccess: false,
+    });
+
+    it("shows the warning treatment and returns to the exit-node badge once access is granted", () => {
+      const mgr = new BadgeManager();
+      mgr.update(unrouted());
+
+      expect(setIconSpy).toHaveBeenLastCalledWith({
+        path: expect.objectContaining({ 16: "icons/icon-16-warning.png" }),
+      });
+      expect(setBadgeTextSpy).toHaveBeenLastCalledWith({ text: "!" });
+      expect(setBadgeColorSpy).toHaveBeenLastCalledWith({ color: "#E5832A" });
+
+      mgr.update({ ...unrouted(), privateWindowAccess: true });
+      expect(setIconSpy).toHaveBeenLastCalledWith({
+        path: expect.objectContaining({ 16: "icons/icon-16.png" }),
+      });
+      expect(setBadgeTextSpy).toHaveBeenLastCalledWith({ text: "EN" });
+    });
+
+    it("does not warn without a selected exit node or before access is known", () => {
+      const mgr = new BadgeManager();
+      mgr.update(baseState({ privateWindowAccess: false }));
+      mgr.update({ ...unrouted(), privateWindowAccess: undefined });
+
+      expect(setIconSpy).not.toHaveBeenCalledWith({
+        path: expect.objectContaining({ 16: "icons/icon-16-warning.png" }),
+      });
+      expect(setBadgeTextSpy).not.toHaveBeenCalledWith({ text: "!" });
+    });
+
+    it.each([
+      ["a stopped node", { backendState: "Stopped" as const }, ""],
+      ["a lost helper", { hostConnected: false }, ""],
+      ["a pending login", { backendState: "NeedsLogin" as const }, "?"],
+      ["a starting node", { backendState: "Starting" as const }, "..."],
+    ])("lets %s keep its own indicator", (_name, overrides, badge) => {
+      const mgr = new BadgeManager();
+      mgr.update({ ...unrouted(), ...overrides });
+
+      expect(setIconSpy).toHaveBeenLastCalledWith({
+        path: expect.objectContaining({ 16: "icons/icon-16-offline.png" }),
+      });
+      expect(setBadgeTextSpy).toHaveBeenLastCalledWith({ text: badge });
+    });
+
+    it("keeps showing the warning while routing is also blocked", () => {
+      const mgr = new BadgeManager();
+      mgr.update({ ...unrouted(), routingHealth: { status: "blocked", message: "Blocked" } });
+
+      expect(setIconSpy).toHaveBeenLastCalledWith({
+        path: expect.objectContaining({ 16: "icons/icon-16-warning.png" }),
+      });
+      expect(setBadgeTextSpy).toHaveBeenLastCalledWith({ text: "!" });
+    });
+  });
+
   describe("Disconnected state", () => {
     it("sets offline icons when host not connected", () => {
       const mgr = new BadgeManager();

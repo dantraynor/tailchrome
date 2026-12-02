@@ -18,7 +18,7 @@ Tailchrome runs a full Tailscale node in each browser profile. It does not chang
 ## Features
 
 - Each browser profile is its own Tailscale node and identity.
-- Route all browser traffic through any exit node on your tailnet. The picker recommends "Best available Mullvad VPN" when one exists.
+- Route the browser profile's web traffic through any exit node on your tailnet, with [some limits](#exit-node-limits). The picker recommends "Best available Mullvad VPN" when one exists.
 - Split-tunnel domains that bypass the exit node (for sites that block VPN traffic), or limit the exit node to a domain list you choose.
 - MagicDNS resolves devices by name instead of IP.
 - Split DNS resolves internal domains through restricted nameservers from Tailscale or Headscale ([setup and testing](docs/split-dns.md)).
@@ -30,6 +30,14 @@ Tailchrome runs a full Tailscale node in each browser profile. It does not chang
 - Keep the UI docked while you browse with the side panel (Chrome side panel, Firefox sidebar).
 - Optional auto-connect brings the tailnet up when the browser starts.
 - Shields Up blocks incoming connections.
+
+### Exit node limits
+
+An exit node covers pages you load in the profile's normal windows. It does not cover everything the browser does:
+
+- **Private windows** are routed only when the extension is allowed in them (**Allow in Incognito** in Chrome, **Run in Private Windows** in Firefox). Otherwise they use your normal connection. Tailchrome shows a warning in the popup and on the toolbar icon while an exit node is selected.
+- **WebRTC** (video calls, for example) can send data outside the proxy and reveal your real IP address to a website. Tailchrome prevents this only after you grant the optional permission it requests when you first select an exit node. Until then the popup shows a warning.
+- **The browser's own background services**, such as updates, Safe Browsing, and sign-in, are outside any extension's control and may not use the exit node.
 
 ## How it works
 

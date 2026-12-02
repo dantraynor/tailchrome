@@ -5,6 +5,7 @@ import { renderNeedsLogin, updateNeedsLogin } from "./views/needs-login";
 import { renderNeedsInstall } from "./views/needs-install";
 import { showToast } from "./utils";
 import { loadCustomUrls } from "./custom-urls";
+import { privateWindowsUnrouted } from "../background/private-windows";
 import {
   loadWebRTCPermissionPrompted,
   requestWebRTCPermission,
@@ -212,7 +213,30 @@ function syncRoutingNotice(root: HTMLElement, state: TailscaleState): void {
         : createNotice(webrtc.message),
     );
   }
+  if (privateWindowsUnrouted(state)) {
+    notices.push(createPrivateWindowsNotice());
+  }
   view.prepend(...notices);
+}
+
+function createPrivateWindowsNotice(): HTMLElement {
+  const unrouted =
+    "Private windows are not routed through the exit node; they use your normal connection.";
+  // Firefox does not let extensions open about:addons.
+  if (chrome.runtime.getManifest().browser_specific_settings?.gecko) {
+    return createNotice(
+      `${unrouted} To route them, open Add-ons and Themes, choose Tailchrome, and set "Run in Private Windows" to Allow.`,
+    );
+  }
+  return createNotice(
+    `${unrouted} To route them, turn on "Allow in Incognito" in the extension settings.`,
+    "Open extension settings",
+    () => {
+      void chrome.tabs.create({
+        url: `chrome://extensions/?id=${chrome.runtime.id}`,
+      });
+    },
+  );
 }
 
 function syncHelperVersionNotice(

@@ -1,5 +1,6 @@
 import { WEBRTC_PERMISSION } from "../constants";
 import type { WebRTCHealth } from "../types";
+import { readPrivateWindowAccess } from "./private-windows";
 import type { BrowserKind } from "./ui-surface";
 
 const POLICY = "disable_non_proxied_udp";
@@ -97,7 +98,10 @@ export class WebRTCProtection {
       };
     } catch (err) {
       console.warn("[Background] Could not set the WebRTC policy:", err);
-      if (this.browserKind === "firefox" && !(await privateWindowsAllowed())) {
+      if (
+        this.browserKind === "firefox" &&
+        (await readPrivateWindowAccess()) === false
+      ) {
         return {
           status: "private-windows-required",
           message: `${LEAK} Firefox refused Tailchrome's WebRTC setting. Tailchrome is not allowed to run in Private Windows, which Firefox can require for this setting.`,
@@ -108,13 +112,5 @@ export class WebRTCProtection {
         message: `${LEAK} The browser did not accept Tailchrome's WebRTC setting.`,
       };
     }
-  }
-}
-
-async function privateWindowsAllowed(): Promise<boolean> {
-  try {
-    return await chrome.extension.isAllowedIncognitoAccess();
-  } catch {
-    return true;
   }
 }

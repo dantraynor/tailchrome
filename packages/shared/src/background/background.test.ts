@@ -4180,6 +4180,90 @@ describe("initBackground", () => {
     });
   });
 
+  describe("private window access", () => {
+    const mutableChrome = chrome as unknown as Record<string, unknown>;
+    let allowed: boolean;
+    let isAllowedIncognitoAccess: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      allowed = false;
+      isAllowedIncognitoAccess = vi.fn(async () => allowed);
+      mutableChrome.extension = { isAllowedIncognitoAccess };
+    });
+
+    afterEach(() => {
+      delete mutableChrome.extension;
+    });
+
+    function lastPopupState(popup: MockPopupPort): TailscaleState {
+      const states = popup.postMessage.mock.calls
+        .map(([msg]) => msg as { type: string; state: TailscaleState })
+        .filter((msg) => msg.type === "state");
+      return states[states.length - 1]!.state;
+    }
+
+    it("checks at start-up and reports the result to the popup", async () => {
+      await setupBackground();
+      expect(isAllowedIncognitoAccess).toHaveBeenCalled();
+
+      const popup = createPopupPort();
+      connectListeners[0]!(popup);
+      expect(lastPopupState(popup).privateWindowAccess).toBe(false);
+    });
+
+    it("re-checks whenever the popup opens, because the browser sends no change event", async () => {
+      await setupBackground();
+      const popup = createPopupPort();
+      connectListeners[0]!(popup);
+
+      allowed = true;
+      const reopened = createPopupPort();
+      connectListeners[0]!(reopened);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(lastPopupState(reopened).privateWindowAccess).toBe(true);
+    });
+
+    it("re-checks when routing changes but not on unrelated state updates", async () => {
+      await setupBackground();
+      advertiseLoginSupport();
+      sendNativeMessage({ init: {} });
+      const popup = createPopupPort();
+      connectListeners[0]!(popup);
+      sendNativeMessage({
+        status: {
+          backendState: "Running", running: true, needsLogin: false,
+          tailnet: "example.ts.net", magicDNSSuffix: "example.ts.net",
+          selfNode: { ...makePeer(), id: "self", keyExpiry: null },
+          browseToURL: "", exitNode: null, peers: [], health: [], error: null,
+          prefs: { exitNodeID: "", exitNodeAllowLANAccess: false, corpDNS: true, shieldsUp: false },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      isAllowedIncognitoAccess.mockClear();
+
+      popup.onMessage._listeners[0]!({ type: "set-auto-connect-on-start", value: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(isAllowedIncognitoAccess).not.toHaveBeenCalled();
+
+      allowed = true;
+      popup.onMessage._listeners[0]!({ type: "set-exit-node", nodeID: "exit-1" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(isAllowedIncognitoAccess).toHaveBeenCalled();
+      expect(lastPopupState(popup).privateWindowAccess).toBe(true);
+    });
+
+    it("leaves the state unknown when the browser cannot answer", async () => {
+      isAllowedIncognitoAccess.mockRejectedValue(new Error("unavailable"));
+      await setupBackground();
+      const popup = createPopupPort();
+      connectListeners[0]!(popup);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(lastPopupState(popup).privateWindowAccess).toBeUndefined();
+    });
+  });
+
   describe("keepalive", () => {
     it("sends ping at keepalive interval when connected", async () => {
       await setupBackground();

@@ -19,6 +19,7 @@ import {
 import { StateStore } from "./state-store";
 import { RoutingProtection } from "./routing-protection";
 import { WebRTCProtection } from "./webrtc-protection";
+import { readPrivateWindowAccess } from "./private-windows";
 import {
   NativeHostConnection,
   type NativeConnectionEvent,
@@ -640,11 +641,29 @@ export function initBackground(
     if (!policy || policy.blockAll) return;
     webrtc.sync(policy.selectedExitNodeID !== null);
   }
+  // The browser sends no event when the user changes private-window access,
+  // so it is re-read at start-up, when the popup opens, and when routing changes.
+  let lastRoutingKey = "";
+  function checkPrivateWindowAccess(): void {
+    void readPrivateWindowAccess().then((allowed) => {
+      if (allowed !== undefined) store.update({ privateWindowAccess: allowed });
+    });
+  }
+  checkPrivateWindowAccess();
   store.subscribe((state: TailscaleState) => {
     const routed = routing.decorate(state);
     proxyManager.apply(routed);
     const current = routing.decorate(store.getState());
     syncWebRTCProtection(current);
+    const routingKey = [
+      current.routingPolicy?.mode,
+      current.selectedExitNodeID,
+      current.routingHealth?.status,
+    ].join(":");
+    if (routingKey !== lastRoutingKey) {
+      lastRoutingKey = routingKey;
+      checkPrivateWindowAccess();
+    }
     badgeManager.update(current);
     broadcastToPopup(current);
   });
@@ -1420,6 +1439,7 @@ export function initBackground(
 
     // Another extension can take over the setting without waking this worker.
     webrtc.recheck();
+    checkPrivateWindowAccess();
 
     port.onMessage.addListener((msg: BackgroundMessage) => {
       handlePopupMessage(msg);

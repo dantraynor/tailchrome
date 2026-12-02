@@ -1,4 +1,5 @@
 import type { TailscaleState } from "../types";
+import { privateWindowsUnrouted } from "./private-windows";
 
 type IconPaths = { [size: number]: string };
 
@@ -63,6 +64,11 @@ export class BadgeManager {
     }
 
     if (state.backendState === "Running") {
+      if (privateWindowsUnrouted(state)) {
+        this.setIcon(WARNING_ICONS);
+        this.setBadge("!", BADGE_COLOR_ORANGE);
+        return;
+      }
       this.setIcon(ONLINE_ICONS);
       if (state.exitNode !== null) {
         this.setBadge("EN", BADGE_COLOR_BLUE);
@@ -84,6 +90,7 @@ export class BadgeManager {
       state.hostConnected ? "conn" : "disc",
       state.backendState,
       state.exitNode !== null ? "exit" : "noexit",
+      privateWindowsUnrouted(state) ? "private-direct" : "",
     ].join(":");
   }
 

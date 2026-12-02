@@ -27,13 +27,15 @@ Tailchrome connects your browser to your Tailscale tailnet without installing a 
 **How it works:**
 Tailchrome uses a lightweight native helper app that runs a full Tailscale node for each browser profile. Your system networking stays untouched. Only traffic from the browser is routed through your tailnet.
 
+**Exit node limits:** Incognito windows are routed only if you allow the extension in Incognito. WebRTC can reveal your real IP address unless you grant the optional permission Tailchrome requests when you first select an exit node. Tailchrome warns you in both cases. The browser's own background services (updates, Safe Browsing, sign-in) are outside any extension's control and may not use the exit node.
+
 **Getting started:**
 1. Install the extension
 2. Download and run the helper installer (one-time setup, ~30 seconds)
 3. Log in to your Tailscale account
 4. Toggle the switch to connect
 
-**Privacy:** Tailchrome communicates only with your coordination server (Tailscale's by default, or a custom one you configure) and your tailnet peers. No data is sent to third parties. The extension requires the "proxy" permission to route browser traffic and "nativeMessaging" to communicate with the helper app.
+**Privacy:** Tailchrome communicates only with your coordination server (Tailscale's by default, or a custom one you configure) and your tailnet peers. No data is sent to third parties. The extension requires the "proxy" permission to route browser traffic and "nativeMessaging" to communicate with the helper app. The optional "privacy" permission is requested when you first select an exit node and is used only to keep WebRTC from bypassing it.
 
 ### Category
 Productivity
@@ -70,6 +72,8 @@ Install the extension, download the helper installer, and log in. The helper app
 
 **How it works:**
 A native messaging host runs locally and manages Tailscale connections per profile. Only Firefox traffic is routed through your tailnet. Your system networking is never modified.
+
+**Exit node limits:** Private windows are routed only if you allow the extension to run in Private Windows. WebRTC can reveal your real IP address unless you grant the optional permission Tailchrome requests when you first select an exit node. Tailchrome warns you in both cases. Firefox's own background services (updates, Safe Browsing, sign-in) are outside any extension's control and may not use the exit node.
 
 **Open Source:**
 Source code is available at https://github.com/dantraynor/tailchrome
