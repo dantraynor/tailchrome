@@ -107,6 +107,9 @@ export default defineConfig({
         "alarms",
         ...(browser === "chrome" ? ["sidePanel" as const, "webRequest" as const, "webRequestAuthProvider" as const] : []),
       ],
+      // Optional so an update never forces a new permission prompt; requested
+      // from the popup when an exit node is first selected.
+      optional_permissions: ["privacy"],
       action: {
         default_icon: chromeActionIcons,
       },

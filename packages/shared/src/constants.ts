@@ -25,6 +25,8 @@ export const DEFAULT_LOGIN_ORIGINS: readonly string[] = [
   ...DEFAULT_CONTROL_URL_ORIGINS,
   "https://tailscale.com",
 ];
+/** Optional permission that lets the extension restrict WebRTC while an exit node is selected. */
+export const WEBRTC_PERMISSION = "privacy";
 /** Tailchrome project on GitHub (footer, diagnostics toast). */
 export const TAILCHROME_PROJECT_URL = "https://github.com/dantraynor/tailchrome";
 

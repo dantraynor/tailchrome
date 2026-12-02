@@ -4006,6 +4006,180 @@ describe("initBackground", () => {
     });
   });
 
+  describe("WebRTC protection", () => {
+    const mutableChrome = chrome as unknown as Record<string, unknown>;
+    let held: boolean;
+    let permissionAdded: Array<() => void>;
+    let setting: {
+      set: ReturnType<typeof vi.fn>;
+      get: ReturnType<typeof vi.fn>;
+      clear: ReturnType<typeof vi.fn>;
+    };
+
+    beforeEach(() => {
+      held = true;
+      permissionAdded = [];
+      setting = {
+        set: vi.fn().mockResolvedValue(undefined),
+        get: vi.fn().mockResolvedValue({
+          value: "disable_non_proxied_udp",
+          levelOfControl: "controlled_by_this_extension",
+        }),
+        clear: vi.fn().mockResolvedValue(undefined),
+      };
+      mutableChrome.permissions = {
+        contains: vi.fn(async () => held),
+        onAdded: { addListener: (fn: () => void) => permissionAdded.push(fn) },
+        onRemoved: { addListener: vi.fn() },
+      };
+      mutableChrome.privacy = { network: { webRTCIPHandlingPolicy: setting } };
+    });
+
+    afterEach(() => {
+      delete mutableChrome.permissions;
+      delete mutableChrome.privacy;
+    });
+
+    function status(
+      exitNodeID: string,
+      overrides: Partial<NonNullable<NativeReply["status"]>> = {},
+    ): NativeReply {
+      return {
+        status: {
+          backendState: "Running", running: true, needsLogin: false,
+          tailnet: "example.ts.net", magicDNSSuffix: "example.ts.net",
+          selfNode: { ...makePeer(), id: "self", keyExpiry: null },
+          browseToURL: "", peers: [], health: [], error: null,
+          exitNode: exitNodeID
+            ? { id: exitNodeID, hostname: "exit", dnsName: "exit.example.ts.net.", location: null, online: true }
+            : null,
+          prefs: { exitNodeID, exitNodeAllowLANAccess: false, corpDNS: true, shieldsUp: false },
+          ...overrides,
+        },
+      };
+    }
+
+    async function connectedBackground(): Promise<MockPopupPort> {
+      await setupBackground();
+      advertiseLoginSupport();
+      sendNativeMessage({ init: {} });
+      const popup = createPopupPort();
+      connectListeners[0]!(popup);
+      return popup;
+    }
+
+    function lastPopupState(popup: MockPopupPort): TailscaleState {
+      const states = popup.postMessage.mock.calls
+        .map(([msg]) => msg as { type: string; state: TailscaleState })
+        .filter((msg) => msg.type === "state");
+      return states[states.length - 1]!.state;
+    }
+
+    it("restricts WebRTC while an exit node is selected and clears the setting afterwards", async () => {
+      const popup = await connectedBackground();
+      sendNativeMessage(status(""));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setting.set).not.toHaveBeenCalled();
+
+      popup.onMessage._listeners[0]!({ type: "set-exit-node", nodeID: "exit-1" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setting.set).toHaveBeenCalledWith({ value: "disable_non_proxied_udp" });
+      expect(lastPopupState(popup).webrtcHealth?.status).toBe("active");
+
+      sendNativeMessage(status("exit-1"));
+      setting.clear.mockClear();
+      popup.onMessage._listeners[0]!({ type: "clear-exit-node" });
+      sendNativeMessage(status(""));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setting.clear).toHaveBeenCalledWith({});
+      expect(lastPopupState(popup).webrtcHealth?.status).toBe("inactive");
+    });
+
+    it("warns when the permission was declined and applies the setting once it is granted", async () => {
+      held = false;
+      const popup = await connectedBackground();
+      sendNativeMessage(status("exit-1"));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(setting.set).not.toHaveBeenCalled();
+      expect(lastPopupState(popup).selectedExitNodeID).toBe("exit-1");
+      expect(lastPopupState(popup).webrtcHealth?.status).toBe("permission-required");
+
+      held = true;
+      permissionAdded[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setting.set).toHaveBeenCalledWith({ value: "disable_non_proxied_udp" });
+      expect(lastPopupState(popup).webrtcHealth?.status).toBe("active");
+    });
+
+    it("clears the setting when the user disconnects", async () => {
+      const popup = await connectedBackground();
+      sendNativeMessage(status("exit-1"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setting.set).toHaveBeenCalled();
+      setting.clear.mockClear();
+
+      popup.onMessage._listeners[0]!({ type: "toggle" });
+      sendNativeMessage(status("exit-1", { backendState: "Stopped", running: false, exitNode: null }));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(setting.clear).toHaveBeenCalledWith({});
+    });
+
+    it("keeps the setting through an account switch and clears it for an account without an exit node", async () => {
+      const popup = await connectedBackground();
+      const first = { id: "first", name: "First" };
+      sendNativeMessage({ profiles: { current: first, profiles: [first] } });
+      sendNativeMessage(status("exit-1"));
+      await vi.advanceTimersByTimeAsync(0);
+      setting.clear.mockClear();
+
+      popup.onMessage._listeners[0]!({ type: "switch-profile", profileID: "second" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setting.clear).not.toHaveBeenCalled();
+
+      sendNativeMessage(status("", { selfNode: { ...makePeer(), id: "other-self", keyExpiry: null } }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(setting.clear).toHaveBeenCalledWith({});
+    });
+
+    it("re-asserts the setting at start-up from the saved selection", async () => {
+      (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+        profileId: "test-id",
+        routingProtectionV1: {
+          active: {
+            scope: JSON.stringify(["", "self"]), selectedExitNodeID: "exit-1",
+            magicDNSSuffix: "example.ts.net", subnetCIDRs: [], shortNames: [],
+            dnsRoutes: [], domainSplit: { mode: "bypass", domains: [] },
+          },
+          profiles: [],
+        },
+      });
+      await setupBackground();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(setting.set).toHaveBeenCalledWith({ value: "disable_non_proxied_udp" });
+      expect(setting.clear).not.toHaveBeenCalled();
+    });
+
+    it("re-reads the setting when the popup opens", async () => {
+      const popup = await connectedBackground();
+      sendNativeMessage(status("exit-1"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lastPopupState(popup).webrtcHealth?.status).toBe("active");
+
+      setting.get.mockResolvedValue({
+        value: "default",
+        levelOfControl: "controlled_by_other_extensions",
+      });
+      const reopened = createPopupPort();
+      connectListeners[0]!(reopened);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(lastPopupState(reopened).webrtcHealth?.status).toBe("conflicted");
+    });
+  });
+
   describe("keepalive", () => {
     it("sends ping at keepalive interval when connected", async () => {
       await setupBackground();

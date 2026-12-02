@@ -18,6 +18,7 @@ import {
 } from "../constants";
 import { StateStore } from "./state-store";
 import { RoutingProtection } from "./routing-protection";
+import { WebRTCProtection } from "./webrtc-protection";
 import {
   NativeHostConnection,
   type NativeConnectionEvent,
@@ -625,16 +626,33 @@ export function initBackground(
       }
     }
   });
+  const webrtc = new WebRTCProtection(browserKind, (health) => {
+    // No report yet means inactive; do not bump the state just to say so.
+    const current = store.getState().webrtcHealth ?? { status: "inactive", message: "" };
+    if (JSON.stringify(current) !== JSON.stringify(health)) {
+      store.update({ webrtcHealth: health });
+    }
+  });
+  function syncWebRTCProtection(state: TailscaleState): void {
+    const policy = state.routingPolicy;
+    // While everything is blocked the selection is not known yet (start-up,
+    // account switch): keep the current setting instead of opening a gap.
+    if (!policy || policy.blockAll) return;
+    webrtc.sync(policy.selectedExitNodeID !== null);
+  }
   store.subscribe((state: TailscaleState) => {
     const routed = routing.decorate(state);
     proxyManager.apply(routed);
     const current = routing.decorate(store.getState());
+    syncWebRTCProtection(current);
     badgeManager.update(current);
     broadcastToPopup(current);
   });
   proxyManager.apply(routing.decorate(store.getState()));
   void Promise.all([routingReady, domainSplitReady]).then(() => {
-    proxyManager.apply(routing.decorate(store.getState()));
+    const current = routing.decorate(store.getState());
+    proxyManager.apply(current);
+    syncWebRTCProtection(current);
   });
 
   function diagnosticFrom(
@@ -1399,6 +1417,9 @@ export function initBackground(
       popupPorts.delete(port);
       return;
     }
+
+    // Another extension can take over the setting without waking this worker.
+    webrtc.recheck();
 
     port.onMessage.addListener((msg: BackgroundMessage) => {
       handlePopupMessage(msg);

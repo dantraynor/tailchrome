@@ -3,6 +3,7 @@ import { addListKeyboardNav, formatLocationLabel, machineName } from "../utils";
 import { sendMessage } from "../popup";
 import { iconArrowLeft } from "../icons";
 import { isMullvadExitNodePeer } from "../peer-filters";
+import { requestWebRTCPermissionOnce } from "../webrtc-permission";
 
 interface MullvadCityGroup {
   city: string;
@@ -503,7 +504,10 @@ function createExitNodeRow(
 }
 
 function selectExitNode(nodeID: string): void {
+  // Select first: the permission prompt can close the popup, and declining it
+  // must not prevent the selection.
   sendMessage({ type: "set-exit-node", nodeID });
+  requestWebRTCPermissionOnce();
 }
 
 function clearExitNode(): void {

@@ -279,6 +279,7 @@ The shared package contains all the platform-agnostic logic. The extension packa
 | `proxy-utils.ts` | IPv4/CIDR helpers, MagicDNS/split-domain sanitization, subnet collection, and proxy decisions |
 | `ipv6-subnets.ts` | IPv6 literal/CIDR validation and a shared subnet matcher for Firefox and generated Chrome PAC scripts |
 | `routing-protection.ts` | Persisted, account-scoped routing policy and fail-closed behavior across helper or worker restarts |
+| `webrtc-protection.ts` | Sets and clears the browser's WebRTC IP handling policy while an exit node is selected, and reports why it could not |
 | `proxy-session.ts` | In-memory helper proxy credentials and authenticated session handoff to browser-specific managers |
 | `domain-split.ts` | Split-tunneling config storage and normalization |
 | `auto-connect.ts` | Auto-connect preference, per-session handled flag, and session connection intent (`wantRunning` init hint) |
@@ -297,6 +298,7 @@ The shared package contains all the platform-agnostic logic. The extension packa
 | `helper-diagnostics.ts` | On-demand copy/download UI for the shared local helper report |
 | `utils.ts` | Clipboard, toast notifications, keyboard navigation, formatting, and platform detection |
 | `custom-urls.ts` | Per-device custom port/URL storage using `chrome.storage.local` |
+| `webrtc-permission.ts` | One-time request for the optional `privacy` permission from an exit-node selection |
 | `peer-filters.ts` | Device-list filtering rules |
 | `icons.ts` | SVG icon definitions |
 
@@ -507,6 +509,8 @@ Both browsers exclude new IPv4 and IPv6 subnet routes that overlap the helper's 
 
 The popup reports routing failures separately from the Tailscale connection. Choose **Disconnect and browse normally** to release protection when the helper cannot respond.
 
+**WebRTC:** WebRTC can send UDP directly, outside any browser proxy, which lets a page learn the real public IP address. While an exit node is selected and the optional `privacy` permission is granted, the background sets `privacy.network.webRTCIPHandlingPolicy` to `disable_non_proxied_udp`, then reads the setting back. It clears its setting (rather than writing a saved value) as soon as no exit node is selected, including after disconnect, logout, or a switch to an account without one. The setting is re-applied at background start-up and when the permission is granted or revoked. The popup asks for the permission the first time an exit node is selected. If it is declined, the exit node is still selected and the popup keeps a warning with an **Allow WebRTC protection** button. The same warning appears, with the reason, when another extension or a browser policy controls the setting or the browser rejects it.
+
 ---
 
 ## State Management
@@ -710,7 +714,7 @@ guidance if the helper fails or does not confirm within 20 seconds.
 | Keepalive         | Native interval; one-shot reconnects also use a durable `chrome.alarms` backup | `browser.alarms` every 25s |
 | State persistence | Sanitized local routing snapshot, session intent, and alarm-backed reconnect | Same routing snapshot and session intent; proxy listener starts blocked on wake |
 | Native host ID    | `com.tailscale.browserext.chrome`                     | `com.tailscale.browserext.firefox`           |
-| Permissions       | `proxy`, `storage`, `nativeMessaging`, `contextMenus`, `alarms`, `sidePanel` | Same except `sidePanel`                     |
+| Permissions       | `proxy`, `storage`, `nativeMessaging`, `contextMenus`, `alarms`, `sidePanel`; optional `privacy` | Same except `sidePanel`                     |
 | Min version       | --                                                    | Firefox 142+                                 |
 | Distribution      | Chrome Web Store                                      | [Firefox Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/tailchrome/) |
 | Extension ID      | `bhfeceecialgilpedkoflminjgcjljll` (CWS)              | `tailchrome@tesseras.org` (gecko)            |
@@ -819,6 +823,7 @@ tailchrome/
 |       |   |   +-- badge-manager.ts  # Icon/badge updates
 |       |   |   +-- proxy-utils.ts    # IP/CIDR/DNS utilities
 |       |   |   +-- routing-protection.ts # Persisted fail-closed routing policy
+|       |   |   +-- webrtc-protection.ts # WebRTC policy while an exit node is selected
 |       |   |   +-- proxy-session.ts  # Authenticated helper proxy session
 |       |   |   +-- timer-service.ts  # Timer abstraction
 |       |   |   +-- chrome-alarm-timer-service.ts # MV3 durable reconnect timeout
@@ -831,6 +836,7 @@ tailchrome/
 |       |   |   +-- helper-diagnostics.ts # Copy/export actions
 |       |   |   +-- utils.ts
 |       |   |   +-- custom-urls.ts
+|       |   |   +-- webrtc-permission.ts # Optional permission prompt
 |       |   |   +-- icons.ts
 |       |   |   +-- views/
 |       |   |   |   +-- connected.ts      # Main connected view
@@ -1111,6 +1117,7 @@ pull-request creation is unavailable.
 | `badge-manager.test.ts`            | Icon/badge updates for all state combinations                                                                  |
 | `proxy-utils.test.ts`              | IP conversion, CIDR parsing, MagicDNS sanitization, subnet collection                                          |
 | `routing-protection.test.ts`       | Persisted routing snapshots, account scoping, fail-closed transitions, and explicit release                    |
+| `webrtc-protection.test.ts`        | WebRTC policy set/clear, optional permission grant and revocation, and settings controlled elsewhere           |
 | `proxy-session.test.ts`            | Helper proxy credential lifecycle and session replacement                                                       |
 | `auto-connect.test.ts`             | Backend eligibility, local preference, session handled flag, and persisted connection intent                    |
 | `timer-service.test.ts`            | Timer abstraction contract                                                                                     |
@@ -1139,6 +1146,7 @@ pull-request creation is unavailable.
 | `peer-item.test.ts`        | Peer component rendering and actions                                         |
 | `peer-filters.test.ts`     | Peer search, online/offline grouping                                         |
 | `custom-urls.test.ts`      | Custom URL storage                                                           |
+| `webrtc-permission.test.ts` | One-time optional permission prompt on exit-node selection                  |
 | `utils.test.ts`            | HTML escaping, clipboard, toast, platform detection, location helpers        |
 | `ui-surface-row.test.ts`   | "Open as side panel" quick-settings row                                      |
 | `views/connected.test.ts`  | Accessible quick-setting navigation and preservation of unsaved split rules   |
@@ -1214,6 +1222,7 @@ The Puppeteer harness lives in `scripts/e2e/`; see [puppeteer-testing-suite.md](
 | `contextMenus`                 | Right-click "Send page URL" menu          |
 | `alarms`                       | Firefox keepalive and Chrome suspension-safe reconnect timeout |
 | `sidePanel`                    | Chrome toolbar integration for the optional docked UI |
+| `privacy` (optional)           | Stop WebRTC from sending UDP around the proxy while an exit node is selected. Requested when an exit node is first selected, never at install or update |
 | `<all_urls>` (host permission) | Proxy interception for all URLs           |
 
 
@@ -1227,6 +1236,7 @@ The Puppeteer harness lives in `scripts/e2e/`; see [puppeteer-testing-suite.md](
 | `domainSplitConfig`   | `chrome.storage.local`                   | Split-tunneling mode (`bypass`/`only`) and domain list                  |
 | `autoConnectOnStart`  | `chrome.storage.local`                   | Opt-in preference for auto-connecting the tailnet on browser start      |
 | `uiSurface`           | `chrome.storage.local`                   | Toolbar surface: `popup` or `sidePanel`/Firefox sidebar                 |
+| `webrtcPermissionPrompted` | `chrome.storage.local`              | Whether the optional `privacy` permission prompt was already shown, so a declined prompt is not repeated |
 | `autoConnectHandled`  | `chrome.storage.session`                 | Per-session flag that prevents auto-connect from overriding an explicit manual disconnect |
 | `desiredWantRunning`  | `chrome.storage.session`                 | Per-session connection intent sent as the `wantRunning` hint with host init |
 | `lastSessionWantRunning` | `chrome.storage.local`                 | Temporary fallback intent across extension reload/update; cleared at the next browser startup |
@@ -1334,6 +1344,7 @@ Native messaging is restricted to the declared extension IDs in the native host 
 | `domainSplitConfig`                       | Browser local storage   | Split-tunneling mode and domain list (entered by the user)         |
 | `autoConnectOnStart`                      | Browser local storage   | "Auto-connect on start" preference (off by default)                |
 | `uiSurface`                               | Browser local storage   | Popup versus side-panel/sidebar preference                          |
+| `webrtcPermissionPrompted`                | Browser local storage   | Whether the optional WebRTC protection prompt was already shown     |
 | `autoConnectHandled`                      | Browser session storage | Per-session flag to honor an explicit manual disconnect            |
 | `desiredWantRunning`                      | Browser session storage | Per-session helper startup intent                                   |
 | `lastSessionWantRunning`                  | Browser local storage   | Temporary update/reload fallback for connection intent; cleared on browser startup |

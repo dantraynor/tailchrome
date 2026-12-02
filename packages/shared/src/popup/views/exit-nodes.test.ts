@@ -4,10 +4,14 @@ import type { PeerInfo } from "../../types";
 import { baseState, makePeer } from "../../__test__/fixtures";
 import { MULLVAD_EXIT_NODE_TAG } from "../peer-filters";
 import { sendMessage } from "../popup";
+import { requestWebRTCPermissionOnce } from "../webrtc-permission";
 import { renderExitNodes, selectRecommendedMullvadExitNode } from "./exit-nodes";
 
 vi.mock("../popup", () => ({
   sendMessage: vi.fn(),
+}));
+vi.mock("../webrtc-permission", () => ({
+  requestWebRTCPermissionOnce: vi.fn(),
 }));
 
 afterEach(() => {
@@ -152,6 +156,33 @@ describe("selectRecommendedMullvadExitNode", () => {
       type: "set-exit-node",
       nodeID: "new-york",
     });
+  });
+
+  it("asks for WebRTC protection inside the click, after the selection is sent", () => {
+    const root = document.createElement("div");
+    renderExitNodes(root, baseState({ peers: [mullvadPeer()] }), () => {});
+
+    root
+      .querySelector<HTMLElement>(".exit-nodes-section--suggested .exit-node-row")!
+      .click();
+
+    expect(requestWebRTCPermissionOnce).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendMessage).mock.invocationCallOrder[0]!).toBeLessThan(
+      vi.mocked(requestWebRTCPermissionOnce).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("does not ask for WebRTC protection when the exit node is cleared", () => {
+    const root = document.createElement("div");
+    renderExitNodes(root, baseState({ peers: [mullvadPeer()] }), () => {});
+
+    const none = [...root.querySelectorAll<HTMLElement>(".exit-node-row")].find(
+      (row) => row.textContent?.includes("None"),
+    );
+    none!.click();
+
+    expect(sendMessage).toHaveBeenCalledWith({ type: "clear-exit-node" });
+    expect(requestWebRTCPermissionOnce).not.toHaveBeenCalled();
   });
 
   it("marks the recommended radio selected immediately when clicked", () => {

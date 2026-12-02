@@ -5,6 +5,10 @@ import { renderNeedsLogin, updateNeedsLogin } from "./views/needs-login";
 import { renderNeedsInstall } from "./views/needs-install";
 import { showToast } from "./utils";
 import { loadCustomUrls } from "./custom-urls";
+import {
+  loadWebRTCPermissionPrompted,
+  requestWebRTCPermission,
+} from "./webrtc-permission";
 
 let port: chrome.runtime.Port | null = null;
 let helperVersionNoticeDismissed = false;
@@ -160,26 +164,55 @@ export function render(state: TailscaleState): void {
   syncHelperVersionNotice(root, state);
 }
 
-function syncRoutingNotice(root: HTMLElement, state: TailscaleState): void {
-  root.querySelector(".routing-notice")?.remove();
-  const health = state.routingHealth;
-  if (!health || health.status === "active" || health.status === "inactive") return;
-  const view = root.querySelector<HTMLElement>(".view");
-  if (!view) return;
+function createNotice(
+  message: string,
+  actionLabel?: string,
+  onAction?: () => void,
+): HTMLElement {
   const notice = document.createElement("section");
   notice.className = "routing-notice";
   notice.setAttribute("role", "alert");
   const text = document.createElement("p");
-  text.textContent = health.message;
+  text.textContent = message;
   notice.appendChild(text);
-  if (state.routingPolicy?.mode !== "direct") {
-    const release = document.createElement("button");
-    release.className = "btn btn-secondary";
-    release.textContent = "Disconnect and browse normally";
-    release.addEventListener("click", () => sendMessage({ type: "release-routing" }));
-    notice.appendChild(release);
+  if (actionLabel && onAction) {
+    const action = document.createElement("button");
+    action.className = "btn btn-secondary";
+    action.textContent = actionLabel;
+    action.addEventListener("click", onAction);
+    notice.appendChild(action);
   }
-  view.prepend(notice);
+  return notice;
+}
+
+function syncRoutingNotice(root: HTMLElement, state: TailscaleState): void {
+  root.querySelectorAll(".routing-notice").forEach((notice) => notice.remove());
+  const view = root.querySelector<HTMLElement>(".view");
+  if (!view) return;
+  const notices: HTMLElement[] = [];
+  const health = state.routingHealth;
+  if (health && health.status !== "active" && health.status !== "inactive") {
+    notices.push(
+      state.routingPolicy?.mode !== "direct"
+        ? createNotice(health.message, "Disconnect and browse normally", () =>
+            sendMessage({ type: "release-routing" }),
+          )
+        : createNotice(health.message),
+    );
+  }
+  const webrtc = state.webrtcHealth;
+  if (webrtc && webrtc.status !== "active" && webrtc.status !== "inactive") {
+    notices.push(
+      webrtc.status === "permission-required"
+        ? createNotice(
+            webrtc.message,
+            "Allow WebRTC protection",
+            requestWebRTCPermission,
+          )
+        : createNotice(webrtc.message),
+    );
+  }
+  view.prepend(...notices);
 }
 
 function syncHelperVersionNotice(
@@ -248,6 +281,11 @@ async function init(): Promise<void> {
     await loadCustomUrls();
   } catch (err) {
     console.warn("[popup] Failed to load custom URLs:", err);
+  }
+  try {
+    await loadWebRTCPermissionPrompted();
+  } catch (err) {
+    console.warn("[popup] Failed to load WebRTC permission state:", err);
   }
 
   // Connect to the background service worker

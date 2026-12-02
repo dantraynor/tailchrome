@@ -229,6 +229,7 @@ export interface HelperVersionNotice {
 export interface TailscaleState {
   routingPolicy?: RoutingPolicy;
   routingHealth?: RoutingHealth;
+  webrtcHealth?: WebRTCHealth;
   selectedExitNodeID?: string | null;
   /** Monotonically increasing counter, incremented on every state update. */
   stateVersion: number;
@@ -357,6 +358,18 @@ export interface ProxyManager {
 
 export interface RoutingHealth {
   status: "active" | "blocked" | "conflicted" | "unavailable" | "inactive";
+  message: string;
+}
+
+/** Whether WebRTC is kept from sending UDP around the proxy while an exit node is selected. */
+export interface WebRTCHealth {
+  status:
+    | "active"
+    | "inactive"
+    | "permission-required"
+    | "private-windows-required"
+    | "conflicted"
+    | "unavailable";
   message: string;
 }
 

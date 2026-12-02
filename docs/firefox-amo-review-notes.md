@@ -37,6 +37,7 @@ Required to keep stable per-profile state and user preferences:
 - `domainSplitConfig`
 - `autoConnectOnStart`
 - `uiSurface`
+- `webrtcPermissionPrompted`
 - local `routingProtectionV1` fail-closed routing snapshots (sanitized and
   excluding helper ports and proxy credentials)
 - local `lastSessionWantRunning` reload/update fallback, cleared on browser startup
@@ -50,6 +51,10 @@ Required for the "Send page URL to Tailscale device" menu item.
 ### `alarms`
 
 Required in Firefox to keep the background context alive long enough to maintain the native host connection and recover routing state after suspension. The cross-browser extension also uses an alarm-backed reconnect timeout on Chrome so a suspended Manifest V3 worker does not permanently stop native-helper retries.
+
+### `privacy` (optional)
+
+Requested from the popup the first time the user selects an exit node, and never at install or update. WebRTC can send UDP outside the extension's proxy and reveal the user's real public IP address to a page. While an exit node is selected, Tailchrome sets `privacy.network.webRTCIPHandlingPolicy` to `disable_non_proxied_udp`; it clears its setting when no exit node is selected. Tailchrome uses no other `privacy` setting. If the user declines, the exit node still works and the popup shows a warning.
 
 ## Data Transmission Disclosure
 

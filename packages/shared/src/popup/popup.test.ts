@@ -165,6 +165,67 @@ describe("sub-view state orchestration", () => {
   });
 });
 
+describe("WebRTC leak notice", () => {
+  const message =
+    "WebRTC can reveal your real IP address to websites while an exit node is selected.";
+
+  it("stays visible with a way to grant the permission until protection is active", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const request = vi.fn().mockResolvedValue(true);
+    (chrome as unknown as Record<string, unknown>).permissions = { request };
+    try {
+      render(
+        baseState({
+          stateVersion: 300,
+          webrtcHealth: { status: "permission-required", message },
+        }),
+      );
+      render(
+        baseState({
+          stateVersion: 301,
+          tailnet: "updated.ts.net",
+          webrtcHealth: { status: "permission-required", message },
+        }),
+      );
+
+      const root = document.getElementById("root")!;
+      const notices = root.querySelectorAll(".routing-notice");
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.textContent).toContain(message);
+
+      notices[0]!.querySelector("button")!.click();
+      expect(request).toHaveBeenCalledWith({ permissions: ["privacy"] });
+
+      render(
+        baseState({
+          stateVersion: 302,
+          webrtcHealth: { status: "active", message: "" },
+        }),
+      );
+      expect(root.querySelector(".routing-notice")).toBeNull();
+    } finally {
+      delete (chrome as unknown as Record<string, unknown>).permissions;
+    }
+  });
+
+  it("explains a setting Tailchrome cannot control without offering the permission again", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    render(
+      baseState({
+        stateVersion: 310,
+        routingHealth: { status: "blocked", message: "Routing blocked" },
+        webrtcHealth: { status: "conflicted", message: `${message} Another extension controls it.` },
+      }),
+    );
+
+    const notices = document.querySelectorAll("#root .routing-notice");
+    expect(notices).toHaveLength(2);
+    expect(notices[0]!.textContent).toContain("Routing blocked");
+    expect(notices[1]!.textContent).toContain("Another extension controls it.");
+    expect(notices[1]!.querySelector("button")).toBeNull();
+  });
+});
+
 describe("non-blocking helper version notice", () => {
   it("renders above the normal view and can be dismissed for the popup session", () => {
     document.body.innerHTML = '<div id="root"></div>';
