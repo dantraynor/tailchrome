@@ -3,9 +3,15 @@ import type { WebRTCHealth } from "../types";
 import { readPrivateWindowAccess } from "./private-windows";
 import type { BrowserKind } from "./ui-surface";
 
-const POLICY = "disable_non_proxied_udp";
-// Firefox-only stricter value another extension may have set.
-const PROTECTIVE_VALUES: string[] = [POLICY, "proxy_only"];
+// Chromium applies disable_non_proxied_udp to every page. Firefox applies it
+// only to a page that was itself loaded through a proxy, so a tab opened
+// before the exit node was selected could still connect directly; its
+// proxy_only value has no such exception.
+const POLICIES: Record<BrowserKind, string> = {
+  chrome: "disable_non_proxied_udp",
+  firefox: "proxy_only",
+};
+type Setting = NonNullable<typeof chrome.privacy>["network"]["webRTCIPHandlingPolicy"];
 
 const LEAK =
   "WebRTC can reveal your real IP address to websites while an exit node is selected.";
@@ -18,6 +24,8 @@ const LEAK =
 export class WebRTCProtection {
   private wanted: boolean | null = null;
   private chain: Promise<void> = Promise.resolve();
+  private readonly policy: string;
+  private watching = false;
 
   constructor(
     private readonly browserKind: BrowserKind,
@@ -27,6 +35,53 @@ export class WebRTCProtection {
     // revoked while the background is running.
     chrome.permissions?.onAdded?.addListener(() => this.recheck());
     chrome.permissions?.onRemoved?.addListener(() => this.recheck());
+    this.policy = POLICIES[browserKind];
+    this.watch(chrome.privacy?.network?.webRTCIPHandlingPolicy);
+  }
+
+  // Another extension can take the setting over while a side panel stays
+  // open, with no change to the selection or to this extension's permissions.
+  private watch(setting: Setting | undefined): void {
+    if (this.watching || !setting?.onChange) return;
+    try {
+      setting.onChange.addListener(() => this.verify());
+      this.watching = true;
+    } catch {
+      // The browser does not report changes; popup opens still recheck.
+    }
+  }
+
+  /** Reports who controls the setting now, without writing it. */
+  private verify(): void {
+    this.chain = this.chain
+      .then(async () => {
+        const setting = chrome.privacy?.network?.webRTCIPHandlingPolicy;
+        if (this.wanted !== true || !setting) return;
+        const health = await this.read(setting);
+        if (this.wanted === true) this.listener(health);
+      })
+      .catch((err) => {
+        console.warn("[Background] WebRTC protection check failed:", err);
+      });
+  }
+
+  // A higher-priority extension can weaken the policy for private windows
+  // only, so those are read as well when the extension can see them.
+  private async read(setting: Setting): Promise<WebRTCHealth> {
+    const scopes = (await readPrivateWindowAccess()) === true ? [false, true] : [false];
+    for (const incognito of scopes) {
+      const { value, levelOfControl } = await setting.get({ incognito });
+      if (value === this.policy) continue;
+      const where = incognito ? " in private windows" : "";
+      return {
+        status: "conflicted",
+        message:
+          levelOfControl === "controlled_by_other_extensions"
+            ? `${LEAK} Another extension controls the browser's WebRTC setting${where}, so Tailchrome cannot restrict it.`
+            : `${LEAK} The browser's WebRTC setting${where} cannot be changed by extensions, so Tailchrome cannot restrict it.`,
+      };
+    }
+    return { status: "active", message: "" };
   }
 
   /** Records whether an exit node is selected and applies the matching setting. */
@@ -84,18 +139,11 @@ export class WebRTCProtection {
 
     try {
       if (!setting) throw new Error("privacy API unavailable");
-      await setting.set({ value: POLICY });
-      const { value, levelOfControl } = await setting.get({});
-      if (PROTECTIVE_VALUES.includes(value)) {
-        return { status: "active", message: "" };
-      }
-      return {
-        status: "conflicted",
-        message:
-          levelOfControl === "controlled_by_other_extensions"
-            ? `${LEAK} Another extension controls the browser's WebRTC setting, so Tailchrome cannot restrict it.`
-            : `${LEAK} The browser's WebRTC setting cannot be changed by extensions, so Tailchrome cannot restrict it.`,
-      };
+      // The API only exists once the optional permission is granted.
+      this.watch(setting);
+      // Chrome's types do not list Firefox's proxy_only value.
+      await setting.set({ value: this.policy as "disable_non_proxied_udp" });
+      return await this.read(setting);
     } catch (err) {
       console.warn("[Background] Could not set the WebRTC policy:", err);
       if (

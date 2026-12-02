@@ -8,6 +8,12 @@ let prompted = true;
 
 /** Load whether the permission prompt was shown before. Call once at popup init. */
 export async function loadWebRTCPermissionPrompted(): Promise<void> {
+  // Another window's side panel may show the prompt while this one is open.
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area === "local" && changes[PROMPTED_KEY]) {
+      prompted = changes[PROMPTED_KEY].newValue === true;
+    }
+  });
   const result = await chrome.storage.local.get(PROMPTED_KEY);
   prompted = result[PROMPTED_KEY] === true;
 }

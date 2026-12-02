@@ -169,6 +169,35 @@ describe("WebRTC leak notice", () => {
   const message =
     "WebRTC can reveal your real IP address to websites while an exit node is selected.";
 
+  it("appears in an open sub-view, which the exit-node picker stays in after a selection", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const root = document.getElementById("root")!;
+    render(baseState({ stateVersion: 320 }));
+    // A sub-view rebuilds the root on every update, like the exit-node picker.
+    enterSubView(() => {
+      root.innerHTML = '<div class="view"><div class="exit-nodes-header"></div></div>';
+    });
+    try {
+      const selected = baseState({
+        stateVersion: 321,
+        webrtcHealth: { status: "permission-required", message },
+      });
+      render(selected);
+      const notice = root.querySelector(".view > .routing-notice")!;
+      expect(notice.textContent).toContain(message);
+      expect(notice.querySelector("button")!.textContent).toBe("Allow WebRTC protection");
+
+      // The same state again must not stack a second copy.
+      render(selected);
+      expect(root.querySelectorAll(".routing-notice")).toHaveLength(1);
+
+      render(baseState({ stateVersion: 322, webrtcHealth: { status: "active", message: "" } }));
+      expect(root.querySelector(".routing-notice")).toBeNull();
+    } finally {
+      leaveSubView();
+    }
+  });
+
   it("stays visible with a way to grant the permission until protection is active", () => {
     document.body.innerHTML = '<div id="root"></div>';
     const request = vi.fn().mockResolvedValue(true);

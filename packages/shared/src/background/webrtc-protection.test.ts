@@ -13,10 +13,13 @@ describe("WebRTCProtection", () => {
   let privateWindows: boolean;
   let added: PermissionListener[];
   let removed: PermissionListener[];
+  let privateValue: string | null;
+  let changed: Array<() => void>;
   let setting: {
     set: ReturnType<typeof vi.fn>;
     get: ReturnType<typeof vi.fn>;
     clear: ReturnType<typeof vi.fn>;
+    onChange: { addListener: (fn: () => void) => void };
   };
   let reports: WebRTCHealth[];
 
@@ -28,12 +31,18 @@ describe("WebRTCProtection", () => {
     added = [];
     removed = [];
     reports = [];
+    privateValue = null;
+    changed = [];
     setting = {
+      onChange: { addListener: (fn: () => void) => { changed.push(fn); } },
       set: vi.fn(async (details: { value: string }) => {
         value = details.value;
         levelOfControl = "controlled_by_this_extension";
       }),
-      get: vi.fn(async () => ({ value, levelOfControl })),
+      // A private-only override from another extension, when set.
+      get: vi.fn(async (details: { incognito?: boolean }) => details.incognito && privateValue !== null
+        ? { value: privateValue, levelOfControl: "controlled_by_other_extensions" }
+        : { value, levelOfControl }),
       clear: vi.fn(async () => {
         value = "default";
         levelOfControl = "controllable_by_this_extension";
@@ -170,6 +179,71 @@ describe("WebRTCProtection", () => {
     create().sync(true);
 
     expect((await settled(1)).status).toBe("active");
+  });
+
+  it("uses Firefox's proxy-only policy, which also covers tabs loaded before the exit node", async () => {
+    create("firefox").sync(true);
+
+    expect((await settled(1)).status).toBe("active");
+    expect(setting.set).toHaveBeenCalledWith({ value: "proxy_only" });
+  });
+
+  it("does not accept Firefox's weaker policy held by another extension", async () => {
+    setting.set.mockImplementation(async () => {});
+    value = "disable_non_proxied_udp";
+    levelOfControl = "controlled_by_other_extensions";
+    create("firefox").sync(true);
+
+    expect((await settled(1)).status).toBe("conflicted");
+  });
+
+  it("reports a weaker policy that applies to private windows only", async () => {
+    privateValue = "default";
+    create().sync(true);
+
+    const health = await settled(1);
+    expect(health.status).toBe("conflicted");
+    expect(health.message).toContain("in private windows");
+    expect(setting.get).toHaveBeenCalledWith({ incognito: true });
+  });
+
+  it("does not read the private-window policy without access to private windows", async () => {
+    privateWindows = false;
+    privateValue = "default";
+    create().sync(true);
+
+    expect((await settled(1)).status).toBe("active");
+    expect(setting.get).not.toHaveBeenCalledWith({ incognito: true });
+  });
+
+  it("warns as soon as another extension takes the setting over, without writing it again", async () => {
+    create().sync(true);
+    await settled(1);
+    expect(changed).toHaveLength(1);
+    setting.set.mockClear();
+
+    value = "default";
+    levelOfControl = "controlled_by_other_extensions";
+    changed[0]!();
+    expect((await settled(2)).status).toBe("conflicted");
+
+    value = "disable_non_proxied_udp";
+    levelOfControl = "controlled_by_this_extension";
+    changed[0]!();
+    expect((await settled(3)).status).toBe("active");
+    expect(setting.set).not.toHaveBeenCalled();
+  });
+
+  it("ignores setting changes while no exit node is selected", async () => {
+    create().sync(false);
+    await settled(1);
+    setting.get.mockClear();
+
+    changed[0]!();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(setting.get).not.toHaveBeenCalled();
+    expect(reports).toHaveLength(1);
   });
 
   it("notices on recheck that the setting was taken over", async () => {

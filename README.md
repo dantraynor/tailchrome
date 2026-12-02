@@ -36,7 +36,7 @@ Tailchrome runs a full Tailscale node in each browser profile. It does not chang
 An exit node covers pages you load in the profile's normal windows. It does not cover everything the browser does:
 
 - **Private windows** are routed only when the extension is allowed in them (**Allow in Incognito** in Chrome, **Run in Private Windows** in Firefox). Otherwise they use your normal connection. Tailchrome shows a warning in the popup and on the toolbar icon while an exit node is selected.
-- **WebRTC** (video calls, for example) can send data outside the proxy and reveal your real IP address to a website. Tailchrome prevents this only after you grant the optional permission it requests when you first select an exit node. Until then the popup shows a warning.
+- **WebRTC** (video calls, for example) can send data outside the proxy and reveal your real IP address to a website. Tailchrome prevents this only after you grant the optional permission it requests when you first select an exit node. Until then the popup shows a warning. In Firefox this restricts WebRTC to the proxy, which can stop calls from connecting while an exit node is selected.
 - **The browser's own background services**, such as updates, Safe Browsing, and sign-in, are outside any extension's control and may not use the exit node.
 
 ## How it works

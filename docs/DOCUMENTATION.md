@@ -471,7 +471,12 @@ session. While routing is active the worker repeats the token request every few
 seconds, because Chrome rebuilds its PAC instance after a network change.
 Private windows have their own PAC instance that the worker cannot arm; when
 the extension is allowed in them, they receive the same routes through the
-`incognito_session_only` setting, which Chrome never writes to disk. A browser
+`incognito_session_only` setting, which Chrome never writes to disk. That
+setting outlives a worker restart while a private window stays open, so a new
+worker clears or replaces it before settling on a policy. After writing it the
+worker reads back the effective private-window configuration, and again when
+Chrome reports a private-scope change; if another extension or a policy holds
+it, routing is reported as conflicted. A browser
 restarted within 1.5 seconds of the last routing change is not covered.
 
 Chrome [restricts which requests extension handlers can observe](https://developer.chrome.com/docs/extensions/reference/api/webRequest#concepts_and_usage),
@@ -510,7 +515,7 @@ Both browsers exclude new IPv4 and IPv6 subnet routes that overlap the helper's 
 
 The popup reports routing failures separately from the Tailscale connection. Choose **Disconnect and browse normally** to release protection when the helper cannot respond.
 
-**WebRTC:** WebRTC can send UDP directly, outside any browser proxy, which lets a page learn the real public IP address. While an exit node is selected and the optional `privacy` permission is granted, the background sets `privacy.network.webRTCIPHandlingPolicy` to `disable_non_proxied_udp`, then reads the setting back. It clears its setting (rather than writing a saved value) as soon as no exit node is selected, including after disconnect, logout, or a switch to an account without one. The setting is re-applied at background start-up and when the permission is granted or revoked. The popup asks for the permission the first time an exit node is selected. If it is declined, the exit node is still selected and the popup keeps a warning with an **Allow WebRTC protection** button. The same warning appears, with the reason, when another extension or a browser policy controls the setting or the browser rejects it.
+**WebRTC:** WebRTC can send UDP directly, outside any browser proxy, which lets a page learn the real public IP address. While an exit node is selected and the optional `privacy` permission is granted, the background sets `privacy.network.webRTCIPHandlingPolicy` to `disable_non_proxied_udp` in Chromium and `proxy_only` in Firefox, then reads the setting back, including the value that applies to private windows when the extension can see them. Firefox applies `disable_non_proxied_udp` only to pages that were themselves loaded through a proxy, which would leave a tab opened before the exit node was selected free to connect directly; `proxy_only` has no such exception, and can stop WebRTC calls from working while an exit node is selected. The background also re-reads the setting when the browser reports a change to it, so a takeover by another extension is reported while a side panel stays open. It clears its setting (rather than writing a saved value) as soon as no exit node is selected, including after disconnect, logout, or a switch to an account without one. The setting is re-applied at background start-up and when the permission is granted or revoked. The popup asks for the permission the first time an exit node is selected. If it is declined, the exit node is still selected and the popup keeps a warning with an **Allow WebRTC protection** button. The same warning appears, with the reason, when another extension or a browser policy controls the setting or the browser rejects it.
 
 **Private windows:** Unless the user allows the extension in private windows (Chrome **Allow in Incognito**, Firefox **Run in Private Windows**), those windows ignore the extension's proxy configuration and connect directly. The background reads `extension.isAllowedIncognitoAccess()` at start-up, when the popup opens, and when routing changes, because the browser sends no event for this toggle. While an exit node is selected without that access, the popup says that private windows are not routed and the toolbar shows the warning icon and `!` badge; blocked, offline, login, and starting states keep their own indicators. On Chromium the popup links to `chrome://extensions/?id=<id>`. Firefox does not let extensions open `about:addons`, so the popup gives instructions instead.
 

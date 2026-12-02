@@ -1112,9 +1112,95 @@ describe("Chrome proxy authentication routing bootstrap", () => {
       expect(loadPAC(pac, Date.now() + 60_000)("https://example.com/", "example.com")).toBe("PROXY 127.0.0.1:1055");
 
       // The mock rejects private scopes like Chrome without a private window,
-      // so nothing is left to clear and the next window sets the routes again.
+      // so only the start-up reconciliation ever cleared that scope.
       manager.clear();
-      expect(clear.mock.calls.filter(([details]) => details.scope === "incognito_session_only")).toHaveLength(0);
+      expect(clear.mock.calls.filter(([details]) => details.scope === "incognito_session_only")).toHaveLength(1);
+    });
+
+    // A browser with private windows the extension may use: private-scope
+    // settings are stored separately and read back with { incognito: true }.
+    function privateWindows(initial: chrome.proxy.ProxyConfig | null = null) {
+      const store = { value: initial, control: "controlled_by_this_extension" };
+      const opened: Array<(window: { incognito: boolean }) => void> = [];
+      const changed: Array<(details: { incognitoSpecific?: boolean; value: unknown; levelOfControl: string }) => void> = [];
+      const mock = chrome as unknown as { windows?: unknown };
+      mock.windows = {
+        onCreated: { addListener: (listener: (window: { incognito: boolean }) => void) => { opened.push(listener); } },
+        getAll: (_query: unknown, callback: (windows: Array<{ incognito: boolean }>) => void) => callback([]),
+      };
+      onTestFinished(() => { delete mock.windows; });
+      vi.spyOn(chrome.proxy.settings.onChange, "addListener").mockImplementation(listener => { changed.push(listener as never); });
+      const { set, clear, get } = chrome.proxy.settings;
+      const privateSets = vi.fn();
+      const privateClears = vi.fn();
+      vi.spyOn(chrome.proxy.settings, "set").mockImplementation((details, callback) => {
+        if (details.scope !== "incognito_session_only") return set(details, callback!);
+        privateSets(details.value);
+        store.value = details.value as chrome.proxy.ProxyConfig;
+        callback?.();
+        return Promise.resolve();
+      });
+      vi.spyOn(chrome.proxy.settings, "clear").mockImplementation((details, callback) => {
+        if (details.scope !== "incognito_session_only") return clear(details, callback!);
+        privateClears();
+        store.value = null;
+        callback?.();
+        return Promise.resolve();
+      });
+      vi.spyOn(chrome.proxy.settings, "get").mockImplementation((details, callback) => {
+        if (!details.incognito || !store.value) return get(details, callback!);
+        callback!({ value: store.value, levelOfControl: store.control, incognitoSpecific: true } as never);
+        return Promise.resolve({} as never);
+      });
+      return {
+        store, privateSets, privateClears,
+        open: () => opened[0]!({ incognito: true }),
+        change: () => changed[0]!({ incognitoSpecific: true, value: store.value, levelOfControl: store.control }),
+      };
+    }
+
+    it("clears private-window routes an earlier worker left behind before settling on a blocked policy", () => {
+      const stale = { mode: "pac_script", pacScript: { data: 'function FindProxyForURL() { return "PROXY 127.0.0.1:1055"; }', mandatory: true } } as chrome.proxy.ProxyConfig;
+      const browser = privateWindows(stale);
+      // Same port, but this worker holds no session for it: the policy is blocked.
+      const manager = new ChromeProxyManager();
+      manager.apply(exitState());
+      expect(browser.privateClears).toHaveBeenCalledTimes(1);
+      expect(browser.store.value).toBeNull();
+      manager.apply(exitState());
+      expect(browser.privateClears).toHaveBeenCalledTimes(1);
+    });
+
+    it("warns when another extension routes private windows, and recovers when it lets go", async () => {
+      const browser = privateWindows();
+      const { report } = await activate();
+      browser.store.control = "controlled_by_other_extensions";
+      browser.open();
+      expect(browser.privateSets).toHaveBeenCalledTimes(1);
+      expect(report).toHaveBeenLastCalledWith({
+        status: "conflicted",
+        message: "Private windows are routed by another extension or a browser policy, not through Tailchrome.",
+      });
+
+      browser.store.control = "controlled_by_this_extension";
+      browser.change();
+      expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" });
+
+      // Taken over later, with no write of this manager's own to prompt a check.
+      browser.store.control = "controlled_by_other_extensions";
+      browser.change();
+      expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "conflicted" }));
+    });
+
+    it("re-applies private-window routes after Chrome drops them with the last private window", async () => {
+      const browser = privateWindows();
+      await activate();
+      browser.open();
+      expect(browser.privateSets).toHaveBeenCalledTimes(1);
+      browser.store.value = null;
+      browser.change();
+      browser.open();
+      expect(browser.privateSets).toHaveBeenCalledTimes(2);
     });
   });
 

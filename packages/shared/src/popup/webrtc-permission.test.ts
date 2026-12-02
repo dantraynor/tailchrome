@@ -38,6 +38,23 @@ describe("WebRTC permission prompt", () => {
     expect(request).toHaveBeenCalledWith({ permissions: ["privacy"] });
   });
 
+  it("honors a prompt shown by another open panel", async () => {
+    const listeners: Array<(changes: Record<string, { newValue?: unknown }>, area: string) => void> = [];
+    vi.spyOn(chrome.storage.onChanged, "addListener").mockImplementation((listener) => {
+      listeners.push(listener as never);
+    });
+    await permission.loadWebRTCPermissionPrompted();
+    expect(listeners).toHaveLength(1);
+
+    // Unrelated keys and other storage areas leave the decision alone.
+    listeners[0]!({ uiSurface: { newValue: "popup" } }, "local");
+    listeners[0]!({ webrtcPermissionPrompted: { newValue: true } }, "session");
+    listeners[0]!({ webrtcPermissionPrompted: { newValue: true } }, "local");
+    permission.requestWebRTCPermissionOnce();
+
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("does not prompt again in a later popup after the user declined", async () => {
     await permission.loadWebRTCPermissionPrompted();
     permission.requestWebRTCPermissionOnce();

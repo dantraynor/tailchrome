@@ -9,7 +9,7 @@ import { renderPeerList, updatePeerList } from "../components/peer-list";
 import { peersForDeviceList } from "../peer-filters";
 import { renderHealthWarnings } from "../components/health-warnings";
 import { createCopyButton, formatKeyExpiryLocal, formatLocationLabel, machineName } from "../utils";
-import { sendMessage, enterSubView, leaveSubView, getLatestState } from "../popup";
+import { sendMessage, enterSubView, leaveSubView, getLatestState, syncRoutingNotice } from "../popup";
 import { createToggle } from "../components/toggle-switch";
 import { renderExitNodes } from "./exit-nodes";
 import { renderProfiles } from "./profiles";
@@ -65,6 +65,7 @@ function openSubView(root: HTMLElement, renderFn: SubViewRenderer): void {
   });
   try {
     renderFn(root, currentState, onBack);
+    syncRoutingNotice(root, currentState);
   } catch (err) {
     console.error("[popup] Failed to render sub-view:", err);
     leaveSubView();

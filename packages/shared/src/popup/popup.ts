@@ -106,6 +106,9 @@ export function render(state: TailscaleState): void {
       subViewVersion = state.stateVersion;
       subViewUpdater(state);
     }
+    // A sub-view replaces the main view, and the exit-node picker stays open
+    // after a selection: the warnings that selection raises belong here too.
+    syncRoutingNotice(root, state);
     return;
   }
 
@@ -186,7 +189,7 @@ function createNotice(
   return notice;
 }
 
-function syncRoutingNotice(root: HTMLElement, state: TailscaleState): void {
+export function syncRoutingNotice(root: HTMLElement, state: TailscaleState): void {
   root.querySelectorAll(".routing-notice").forEach((notice) => notice.remove());
   const view = root.querySelector<HTMLElement>(".view");
   if (!view) return;
