@@ -39,10 +39,17 @@ func TestProxyAuthenticatesAllHTTPPaths(t *testing.T) {
 	}
 }
 
-func TestAuthenticatedHTTPStripsProxyCredentials(t *testing.T) {
-	seen := make(chan string, 1)
+func TestAuthenticatedHTTPStripsProxyHeaders(t *testing.T) {
+	const rawQuery = "filter=a;b&sort=date"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen <- r.Header.Get("Proxy-Authorization")
+		for _, header := range []string{"Proxy-Authorization", "X-Forwarded-For"} {
+			if _, ok := r.Header[header]; ok {
+				t.Errorf("%s reached upstream", header)
+			}
+		}
+		if r.URL.RawQuery != rawQuery {
+			t.Errorf("upstream query = %q, want %q", r.URL.RawQuery, rawQuery)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
@@ -52,15 +59,19 @@ func TestAuthenticatedHTTPStripsProxyCredentials(t *testing.T) {
 		var dialer net.Dialer
 		return dialer.DialContext(ctx, network, upstream.Listener.Addr().String())
 	}
-	req := httptest.NewRequest("GET", "http://100.64.0.2/", nil)
-	req.Header.Set("Proxy-Authorization", proxyAuthorization(h))
-	res := httptest.NewRecorder()
-	h.httpProxyHandler().ServeHTTP(res, req)
-	if res.Code != http.StatusNoContent {
-		t.Fatalf("status = %d", res.Code)
-	}
-	if header := <-seen; header != "" {
-		t.Fatal("proxy credential reached upstream")
+	proxy := h.httpProxyHandler()
+	for _, forwardedFor := range []string{"", "192.0.2.1"} {
+		req := httptest.NewRequest(http.MethodGet, "http://100.64.0.2/?"+rawQuery, nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Proxy-Authorization", proxyAuthorization(h))
+		if forwardedFor != "" {
+			req.Header.Set("X-Forwarded-For", forwardedFor)
+		}
+		res := httptest.NewRecorder()
+		proxy.ServeHTTP(res, req)
+		if res.Code != http.StatusNoContent {
+			t.Fatalf("status = %d", res.Code)
+		}
 	}
 }
 
