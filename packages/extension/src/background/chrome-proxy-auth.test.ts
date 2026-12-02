@@ -35,12 +35,12 @@ describe("Chrome proxy authentication bootstrap", () => {
     const auth = new ChromeProxyAuth();
     auth.set(session);
     expect(auth.isReadyFor(1055)).toBe(false);
-    await auth.prepare(1055);
-    expect(fetch).toHaveBeenCalledWith("http://tailchrome-proxy-auth.invalid/", expect.objectContaining({ method: "HEAD", credentials: "include", cache: "no-store", redirect: "error" }));
+    await auth.probe(1055, "prepare", "test-session");
+    expect(fetch).toHaveBeenCalledWith("http://tailchrome-proxy-auth.invalid/?prepare=test-session", expect.objectContaining({ method: "HEAD", credentials: "include", cache: "no-store", redirect: "error" }));
     expect(auth.isReadyFor(1055)).toBe(true);
     expect(auth.isReadyFor(1056)).toBe(false);
     auth.set({ ...session });
-    await auth.prepare(1055);
+    await auth.probe(1055, "prepare", "test-session");
     expect(fetch).toHaveBeenCalledTimes(1);
     auth.set({ ...session, password: "replacement" });
     expect(auth.isReadyFor(1055)).toBe(false);
@@ -50,7 +50,7 @@ describe("Chrome proxy authentication bootstrap", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 407 }));
     const auth = new ChromeProxyAuth();
     auth.set(session);
-    await expect(auth.prepare(1055)).rejects.toThrow("Proxy authentication failed");
+    await expect(auth.probe(1055, "prepare", "test-session")).rejects.toThrow("Proxy authentication failed");
     expect(auth.isReadyFor(1055)).toBe(false);
   });
 
@@ -60,7 +60,7 @@ describe("Chrome proxy authentication bootstrap", () => {
     vi.stubGlobal("fetch", fetch);
     const auth = new ChromeProxyAuth();
     auth.set(session);
-    const pending = auth.prepare(1055);
+    const pending = auth.probe(1055, "prepare", "test-session");
     auth.set(null);
     finish({ status: 204 });
     await expect(pending).rejects.toThrow();
@@ -76,12 +76,12 @@ describe("Chrome proxy authentication bootstrap", () => {
     vi.stubGlobal("fetch", fetch);
     const auth = new ChromeProxyAuth();
     auth.set(session);
-    const pending = expect(auth.prepare(1055)).rejects.toThrow("aborted");
+    const pending = expect(auth.probe(1055, "prepare", "test-session")).rejects.toThrow("aborted");
     await vi.advanceTimersByTimeAsync(5000);
     await pending;
     expect(auth.isReadyFor(1055)).toBe(false);
     fetch.mockResolvedValue({ status: 204 });
-    await auth.prepare(1055);
+    await auth.probe(1055, "prepare", "test-session");
     expect(auth.isReadyFor(1055)).toBe(true);
   });
 });

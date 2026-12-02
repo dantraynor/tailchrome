@@ -61,7 +61,7 @@ export function createNativeHost(browserName, control, { enabled = true } = {}) 
   function startServer() {
     return new Promise((resolve, reject) => {
       server = createServer(async (req, res) => {
-        if (req.url === "http://tailchrome-proxy-auth.invalid/") {
+        if (req.method === "HEAD" && req.url?.startsWith("http://tailchrome-proxy-auth.invalid/?")) {
           const auth = control?.proxyAuth ?? { username: "fixture", password: "fixture-credential-".repeat(3) };
           const basic = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString("base64")}`;
           if (req.headers["proxy-authorization"] !== basic) {

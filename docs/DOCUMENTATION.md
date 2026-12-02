@@ -460,29 +460,26 @@ browser opens a TLS handshake that the listener cannot complete without a
 certificate the browser trusts for `127.0.0.1`, so no host name, URL, or request
 reaches it.
 
-Chrome persists the proxy setting across a browser restart, after the helper
-has exited and released its port. The PAC therefore only uses the helper port
-once armed. It arms itself when Chrome loads it within 1.5 seconds of the
-background worker installing it, and otherwise when it sees a request to the
-reserved probe host carrying a random token generated for that worker. A PAC
-that Chrome loads at the next browser start is neither, so protected requests
-go to the blocked endpoint until the worker installs a PAC for the new helper
-session. While routing is active the worker repeats the token request every few
-seconds, because Chrome rebuilds its PAC instance after a network change.
-Private windows have their own PAC instance that the worker cannot arm; when
-the extension is allowed in them, they receive the same routes through the
+Chrome saves its proxy configuration across restarts. Each time Chrome loads
+the regular PAC, protected requests start blocked. The worker authenticates the
+current helper and sends an activation request specific to that session. The
+extension reports active routing after the helper responds. The worker repeats
+the request periodically so routing resumes if Chrome rebuilds the PAC after
+a network change.
+
+Private windows have their own PAC instance. When the extension is allowed
+in them, they receive the same routes through the
 `incognito_session_only` setting, which Chrome never writes to disk. That
 setting outlives a worker restart while a private window stays open, so a new
 worker clears or replaces it before settling on a policy. After writing it the
 worker reads back the effective private-window configuration, and again when
 Chrome reports a private-scope change; if another extension or a policy holds
-it, routing is reported as conflicted. A browser
-restarted within 1.5 seconds of the last routing change is not covered.
+it, routing is reported as conflicted.
 
 Chrome [restricts which requests extension handlers can observe](https://developer.chrome.com/docs/extensions/reference/api/webRequest#concepts_and_usage),
 including requests initiated by other extensions. Before enabling protected
 routes for a new helper session, Tailchrome makes its own authenticated HEAD
-request to `http://tailchrome-proxy-auth.invalid/` through the helper. This
+request to `tailchrome-proxy-auth.invalid` using a session-specific URL. This
 populates Chrome's proxy credential cache for subsequent HTTPS CONNECT requests,
 including other extensions' API calls. During this exchange, only the probe
 reaches the helper; other protected destinations remain blocked. A failed or

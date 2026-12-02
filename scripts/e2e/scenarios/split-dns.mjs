@@ -24,6 +24,7 @@ export const control = () =>
 // destination. Chrome must send the hostname without resolving it locally.
 async function startProxy() {
   const requests = [];
+  let activation;
   const sockets = new Set();
   const basic = `Basic ${Buffer.from(`${proxyCredentials.username}:${proxyCredentials.password}`).toString("base64")}`;
   const server = createServer((request, response) => {
@@ -37,6 +38,11 @@ async function startProxy() {
       target = new URL(request.url);
     } catch {
       response.writeHead(400).end();
+      return;
+    }
+    if (request.method === "HEAD" && target.hostname === "tailchrome-proxy-auth.invalid") {
+      if (target.searchParams.has("arm")) activation = target;
+      response.writeHead(204, { "Cache-Control": "no-store" }).end();
       return;
     }
     if (!["internal.example.com", "service.internal.example.com"].includes(target.hostname)) {
@@ -68,6 +74,7 @@ async function startProxy() {
   return {
     port: server.address().port,
     requests,
+    get activation() { return activation; },
     async close() {
       for (const socket of sockets) socket.destroy();
       await new Promise((resolve) => server.close(resolve));
@@ -75,16 +82,19 @@ async function startProxy() {
   };
 }
 
-async function waitForRouting(page, expected) {
+async function waitForRouting(page, proxy, expected) {
   const deadline = Date.now() + 5_000;
   let actual;
   while (Date.now() < deadline) {
     const config = await getProxyConfig(page);
-    if (config.mode === "pac_script") {
+    if (config.mode === "pac_script" && proxy.activation) {
       const pac = runInNewContext(
         `${config.pacScript.data}; FindProxyForURL;`,
         { dnsDomainIs: (host, suffix) => host.endsWith(suffix) },
       );
+      // The test VM starts a fresh PAC instance. Give it the activation
+      // request the running extension actually sent to this helper.
+      pac(proxy.activation.href, proxy.activation.hostname);
       actual = Object.fromEntries(
         Object.keys(expected).map((host) => [host, pac(`http://${host}/`, host)]),
       );
@@ -117,7 +127,7 @@ export async function run({ browser, openPopup, control }) {
     });
 
     const viaProxy = `PROXY 127.0.0.1:${proxy.port}`;
-    await waitForRouting(page, {
+    await waitForRouting(page, proxy, {
       "internal.example.com": viaProxy,
       "service.internal.example.com": viaProxy,
       "notinternal.example.com": "DIRECT",
@@ -153,7 +163,7 @@ export async function run({ browser, openPopup, control }) {
         dnsRoutes: ["replacement.example.com"],
       },
     });
-    await waitForRouting(page, {
+    await waitForRouting(page, proxy, {
       "internal.example.com": "DIRECT",
       "service.internal.example.com": "DIRECT",
       "replacement.example.com": viaProxy,
@@ -161,7 +171,7 @@ export async function run({ browser, openPopup, control }) {
     });
 
     await sendReply({ status: { ...control.status, splitDNSDomains: [], dnsRoutes: [] } });
-    await waitForRouting(page, {
+    await waitForRouting(page, proxy, {
       "internal.example.com": "DIRECT",
       "service.internal.example.com": "DIRECT",
       "replacement.example.com": "DIRECT",

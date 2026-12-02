@@ -3,9 +3,8 @@ import { waitForPopup } from "../assertions.mjs";
 import { makeControl, makeExitNodePeer, makeRunningState, expectedHostVersion } from "../fixtures.mjs";
 import { createRoutingNetwork, routingTestHost, proxyCredentials } from "../network-fixture.mjs";
 
-// Private windows run their own PAC instance, which a restored or long-lived
-// regular PAC leaves unarmed. They must still reach the helper, through a
-// setting Chrome does not persist, without disturbing regular routing.
+// Private windows run their own PAC instance. Their first request should
+// reach the helper through the private session setting.
 export const suite = "full";
 export const browsers = ["chrome"];
 export const launchOptions = {
@@ -14,8 +13,6 @@ export const launchOptions = {
 export const control = () => makeControl({ allowRuntimeUpdates: true, proxyAuth: proxyCredentials });
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// Longer than the window in which a newly installed PAC arms itself.
-const PAC_AGED_MS = 4_000;
 
 async function routeThroughExitNode(popup, network) {
   await waitForPopup(popup);
@@ -82,7 +79,6 @@ export async function run({ browser, openPopup }) {
     assert.equal(await popup.evaluate(() => chrome.extension.isAllowedIncognitoAccess()), true);
 
     for (const name of ["first", "second"]) {
-      await delay(PAC_AGED_MS);
       // A private window that opens with a page already loading.
       const opened = await popup.evaluate(
         (url) => chrome.windows.create({ incognito: true, url }).then((window) => ({ id: window.id, tab: window.tabs[0].id })),

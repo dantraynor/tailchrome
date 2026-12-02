@@ -1,4 +1,4 @@
-import { ChromeProxyAuth, PROXY_AUTH_PROBE_HOST } from "./chrome-proxy-auth";
+import { ChromeProxyAuth, PROXY_AUTH_PROBE_HOST, proxyProbeURL } from "./chrome-proxy-auth";
 import type {
   ProxySessionCredentials,
   DomainSplitConfig,
@@ -29,17 +29,7 @@ import {
 
 const INITIAL_PROBE_RETRY_MS = 1000;
 const MAX_PROBE_RETRY_MS = 30000;
-// Chrome keeps the last PAC across a restart, when the helper port it names
-// has been released and any local process may be listening on it. The PAC
-// therefore trusts that port only once armed: when Chrome loads it right after
-// this worker stamped it, or after seeing a request that carries its token.
-// A PAC loaded later (the next browser start, or a context Chrome rebuilds)
-// sends protected traffic to the closed endpoint until this worker re-arms it.
-// The window only has to cover Chrome compiling a PAC it was just handed; a
-// browser restarted inside it would still trust the previous port.
-const ARM_FRESH_MS = 1500;
 const REARM_INTERVAL_MS = 3000;
-const ARM_STAMP = "__TAILCHROME_ARM_STAMP__";
 // A TLS proxy on the reserved port: a local listener cannot present a trusted
 // certificate for it, so Chrome sends it nothing but the handshake.
 const BLOCKED_PROXY = `HTTPS 127.0.0.1:${BLOCKED_PROXY_PORT}`;
@@ -61,6 +51,7 @@ export class ChromeProxyManager {
 
   setProxySession(session: ProxySessionCredentials | null): void {
     if (this.auth.set(session)) {
+      this.sessionToken = session ? crypto.randomUUID() : "";
       this.resetProbeRetry();
       this.sessionEpoch += 1;
       this.appliedKey = "";
@@ -69,10 +60,7 @@ export class ChromeProxyManager {
     }
   }
 
-  private readonly armToken = Array.from(
-    crypto.getRandomValues(new Uint8Array(16)),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  ).join("");
+  private sessionToken = "";
   private desired: chrome.proxy.ProxyConfig | null = null;
   private authPending: chrome.proxy.ProxyConfig | null = null;
   // Private windows run a separate PAC instance this worker cannot arm. They
@@ -225,7 +213,7 @@ export class ChromeProxyManager {
           policy.shortNames,
           policy.dnsRoutes,
           probePort,
-          armed ? this.armToken : undefined,
+          armed ? this.sessionToken : undefined,
         ),
       },
     });
@@ -300,7 +288,11 @@ export class ChromeProxyManager {
       this.rearmTimer = setTimeout(() => {
         this.rearmTimer = undefined;
         if (!this.routed()) return;
-        void this.auth.arm(this.activePort, this.armToken).then(() => this.syncSession());
+        // A rebuilt PAC stays blocked until a refresh succeeds. Proxy errors
+        // report an unreachable helper; keep refreshing while routing is active.
+        void this.auth.probe(this.activePort, "arm", this.sessionToken)
+          .catch(() => {})
+          .then(() => this.syncSession());
       }, REARM_INTERVAL_MS);
     }
     const value = routed && this.incognitoOpen ? this.incognito : null;
@@ -357,19 +349,14 @@ export class ChromeProxyManager {
     this.inFlight = true;
     const key = this.desiredKey;
     const sessionEpoch = this.sessionEpoch;
+    const superseded = () => key !== this.desiredKey || sessionEpoch !== this.sessionEpoch || this.errorKey === key;
     const port = this.activePort;
-    const warming = this.desiredHealth.status === "active" && !this.auth.isReadyFor(port);
-    if (warming) this.authRoutingPending = true;
+    const active = this.desiredHealth.status === "active";
+    const warming = active && !this.auth.isReadyFor(port);
+    this.authRoutingPending = active;
     // During authentication only our reserved probe destination reaches the
     // helper. All other protected routes retain their fail-closed behavior.
-    const template = warming ? this.authPending : this.desired;
-    const value = template && {
-      ...template,
-      pacScript: {
-        ...template.pacScript,
-        data: template.pacScript!.data!.replace(ARM_STAMP, String(Date.now())),
-      },
-    };
+    const value = warming ? this.authPending : this.desired;
     const fail = (message: string, status: RoutingHealth["status"] = "unavailable"): void => {
       this.appliedKey = "";
       // Keep reentrant state notifications from immediately retrying a rejection.
@@ -378,7 +365,7 @@ export class ChromeProxyManager {
       if (key !== this.desiredKey) this.flush();
     };
     chrome.proxy.settings.get({ incognito: false }, (current) => {
-      if (key !== this.desiredKey) {
+      if (superseded()) {
         this.inFlight = false;
         this.flush();
         return;
@@ -407,7 +394,7 @@ export class ChromeProxyManager {
           const epoch = this.changeEpoch;
           chrome.proxy.settings.get({ incognito: false }, (effective) => {
             if (
-              key !== this.desiredKey || sessionEpoch !== this.sessionEpoch || this.errorKey === key ||
+              superseded() ||
               (!warming && this.desiredHealth.status === "active" && !this.auth.isReadyFor(port))
             ) {
               this.inFlight = false;
@@ -434,13 +421,28 @@ export class ChromeProxyManager {
               return;
             }
             this.checkIncognito();
-            if (warming) {
-              if (key === this.desiredKey) this.report({ status: "blocked", message: "Preparing helper authentication — protected browsing is blocked." });
-              void this.auth.prepare(port).then(() => {
-                this.inFlight = false;
-                this.flush();
+            const installed = (): void => {
+              this.authRoutingPending = false;
+              this.resetProbeRetry();
+              this.appliedKey = key;
+              this.syncSession();
+              if (key === this.desiredKey) this.report(this.desiredHealth);
+              this.inFlight = false;
+              if (key !== this.desiredKey) this.flush();
+            };
+            if (active) {
+              this.report({ status: "blocked", message: "Preparing helper authentication — protected browsing is blocked." });
+              // A regular PAC starts blocked on every load. A successful arm
+              // confirms that Chrome processed this session's activation request.
+              void this.auth.probe(port, warming ? "prepare" : "arm", this.sessionToken).then(() => {
+                if (warming || superseded() || epoch !== this.changeEpoch) {
+                  this.inFlight = false;
+                  this.flush();
+                  return;
+                }
+                installed();
               }, (error: unknown) => {
-                if (key !== this.desiredKey || sessionEpoch !== this.sessionEpoch || this.errorKey === key) {
+                if (superseded() || epoch !== this.changeEpoch) {
                   this.inFlight = false;
                   this.flush();
                   return;
@@ -455,19 +457,7 @@ export class ChromeProxyManager {
               });
               return;
             }
-            // Keep ignoring the temporary route's connection failures until
-            // Chrome has confirmed its replacement, including after the probe
-            // succeeds while settings callbacks are still pending.
-            this.authRoutingPending = false;
-            this.resetProbeRetry();
-            this.appliedKey = key;
-            // Chrome can hold a new PAC back for a moment (it does after a
-            // network change), past the point where it would arm itself.
-            if (this.routed()) void this.auth.arm(port, this.armToken);
-            this.syncSession();
-            if (key === this.desiredKey) this.report(this.desiredHealth);
-            this.inFlight = false;
-            if (key !== this.desiredKey) this.flush();
+            installed();
           });
         };
         verify();
@@ -533,17 +523,16 @@ export class ChromeProxyManager {
       catchAll = "  return proxy;";
     }
 
-    const arming = armToken
-      ? `var tailchromeArmed = (function () { var age = Date.now() - ${ARM_STAMP}; return age >= 0 && age < ${ARM_FRESH_MS}; })();\n`
-      : "";
+    const arming = armToken ? "var tailchromeArmed = false;\n" : "";
     const probe = armToken
-      ? `  if (host === "${PROXY_AUTH_PROBE_HOST}") { if (url.indexOf("${armToken}") !== -1) tailchromeArmed = true; return "${helper}"; }`
+      ? `  if (url === "${proxyProbeURL("arm", armToken)}") { tailchromeArmed = true; return "${helper}"; }`
       : probePort
-        ? `  if (host === "${PROXY_AUTH_PROBE_HOST}") return "PROXY 127.0.0.1:${probePort}";`
+        ? `  if (url === "${proxyProbeURL("prepare", this.sessionToken)}") return "PROXY 127.0.0.1:${probePort}";`
         : "";
 
     return `${arming}${ipv6Subnets.length ? ipv6SubnetPACSource(ipv6Subnets) + "\n" : ""}function FindProxyForURL(url, host) {
 ${probe}
+  if (host === "${PROXY_AUTH_PROBE_HOST}") return "${BLOCKED_PROXY}";
   host = host.toLowerCase().replace(/\\.$/, "");
   if (host.charAt(0) === "[" && host.charAt(host.length - 1) === "]") host = host.slice(1, -1);
   var proxy = ${proxy};
