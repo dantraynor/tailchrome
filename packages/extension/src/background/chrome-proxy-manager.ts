@@ -51,6 +51,10 @@ const INCOGNITO_CONFLICT: RoutingHealth = {
   message:
     "Private windows are routed by another extension or a browser policy, not through Tailchrome.",
 };
+const INCOGNITO_UNVERIFIED: RoutingHealth = {
+  status: "unavailable",
+  message: "Tailchrome could not verify routing in private windows.",
+};
 
 export class ChromeProxyManager {
   private readonly auth = new ChromeProxyAuth();
@@ -76,7 +80,8 @@ export class ChromeProxyManager {
   private incognito: chrome.proxy.ProxyConfig | null = null;
   private incognitoKey = INCOGNITO_UNKNOWN;
   private incognitoOpen = false;
-  private incognitoConflict = false;
+  private incognitoIssue: RoutingHealth | null = null;
+  private incognitoRead = 0;
   private installed: chrome.proxy.ProxyConfig | null = null;
   private rearmTimer: ReturnType<typeof setTimeout> | undefined;
   private desiredKey = "";
@@ -87,6 +92,7 @@ export class ChromeProxyManager {
   private changeEpoch = 0;
   private healthListener: ((health: RoutingHealth) => void) | null = null;
   private desiredHealth: RoutingHealth = { status: "inactive", message: "" };
+  private regularHealth: RoutingHealth = this.desiredHealth;
   private activePort = 0;
   private sessionEpoch = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,10 +100,9 @@ export class ChromeProxyManager {
 
   constructor() {
     chrome.proxy.settings.onChange.addListener((details) => {
-      // The private-window routes are this manager's own, applied after the
-      // regular setting; they must not be read as a change to it. Another
-      // extension can still take them over, so check who holds them.
-      if (details.incognitoSpecific) {
+      // Chrome includes this field on private events, even when the private
+      // profile changes back to inheriting the regular setting.
+      if (details.incognitoSpecific !== undefined) {
         this.checkIncognito();
         return;
       }
@@ -153,18 +158,30 @@ export class ChromeProxyManager {
           : "Browser routing failed. Traffic may use your normal connection.",
       });
     });
-    const privateWindowOpened = (): void => {
-      this.incognitoOpen = true;
+    let windowRevision = 0;
+    const updatePrivateWindows = (open: boolean): void => {
+      this.incognitoOpen = open;
       this.incognitoKey = INCOGNITO_UNKNOWN;
       this.syncSession();
     };
     chrome.windows?.onCreated.addListener((window) => {
-      if (window.incognito) privateWindowOpened();
+      if (window.incognito) {
+        windowRevision++;
+        updatePrivateWindows(true);
+      }
     });
-    // A restarted worker may find private windows already open.
-    chrome.windows?.getAll({}, (windows) => {
-      if (!chrome.runtime.lastError && windows.some((window) => window.incognito)) privateWindowOpened();
-    });
+    // Removal events contain only a window ID. Read the remaining windows,
+    // including on startup, so an inherited PAC never implies a window closed.
+    const refreshWindows = (): void => {
+      const revision = ++windowRevision;
+      chrome.windows?.getAll({}, (windows) => {
+        if (chrome.runtime.lastError || revision !== windowRevision) return;
+        const open = windows.some((window) => window.incognito);
+        if (open !== this.incognitoOpen) updatePrivateWindows(open);
+      });
+    };
+    chrome.windows?.onRemoved.addListener(refreshWindows);
+    refreshWindows();
   }
 
   setRoutingHealthListener(listener: (health: RoutingHealth) => void): void {
@@ -236,7 +253,19 @@ export class ChromeProxyManager {
   }
 
   private report(health: RoutingHealth): void {
-    this.healthListener?.(health);
+    this.regularHealth = health;
+    this.publishHealth();
+  }
+
+  private publishHealth(): void {
+    const regular = this.regularHealth;
+    const issue = this.desired && this.incognitoIssue;
+    this.healthListener?.(issue ? {
+      status: issue.status,
+      message: regular.message
+        ? `Regular windows — ${regular.message} ${issue.message}`
+        : issue.message,
+    } : regular);
   }
 
   private resetProbeRetry(): void {
@@ -276,55 +305,45 @@ export class ChromeProxyManager {
     }
     const value = routed && this.incognitoOpen ? this.incognito : null;
     const key = value ? JSON.stringify(value) : "";
+    if (!this.desired || !this.incognitoOpen) this.setIncognitoIssue(null);
     if (key === this.incognitoKey) return;
     this.incognitoKey = key;
     const done = (): void => {
-      if (this.incognitoKey !== key) return;
-      if (!chrome.runtime.lastError) {
-        this.checkIncognito();
-        return;
-      }
-      // No private window is open, or the extension is not allowed in them.
-      // Chrome drops the setting with the last private window; the next one
-      // to open re-applies it.
-      if (!key) return;
-      this.incognitoKey = "";
-      this.incognitoOpen = false;
+      // Check the effective setting even when Chrome rejected our write.
+      void chrome.runtime.lastError;
+      if (this.incognitoKey === key) this.checkIncognito();
     };
     if (value) chrome.proxy.settings.set({ value, scope: "incognito_session_only" }, done);
-    else {
-      this.setIncognitoConflict(false);
-      chrome.proxy.settings.clear({ scope: "incognito_session_only" }, done);
-    }
+    else chrome.proxy.settings.clear({ scope: "incognito_session_only" }, done);
   }
 
   // Reads back who routes private windows; the write alone does not say.
   private checkIncognito(): void {
+    const read = ++this.incognitoRead;
     const key = this.incognitoKey;
-    if (!key || key === INCOGNITO_UNKNOWN) return;
+    if (!this.desired || !this.incognitoOpen || key === INCOGNITO_UNKNOWN) return;
+    // While blocked or authenticating, private windows should inherit the
+    // regular PAC. Clearing our override leaves other extensions' settings intact.
+    const expected = key ? this.incognito : this.installed;
     chrome.proxy.settings.get({ incognito: true }, (effective) => {
-      if (chrome.runtime.lastError || key !== this.incognitoKey) return;
-      if (effective.levelOfControl !== "controlled_by_this_extension") {
-        this.setIncognitoConflict(true);
-      } else if (!effective.incognitoSpecific) {
-        // The last private window closed and took the setting with it.
-        this.incognitoKey = "";
-        this.incognitoOpen = false;
-        this.setIncognitoConflict(false);
+      const error = chrome.runtime.lastError;
+      if (read !== this.incognitoRead || key !== this.incognitoKey || !this.desired || !this.incognitoOpen) return;
+      if (error) {
+        this.setIncognitoIssue(INCOGNITO_UNVERIFIED);
+      } else if (effective.levelOfControl === "controlled_by_other_extensions" || effective.levelOfControl === "not_controllable") {
+        this.setIncognitoIssue(INCOGNITO_CONFLICT);
+      } else if (expected && (effective.levelOfControl !== "controlled_by_this_extension" || !sameProxyConfig(effective.value, expected))) {
+        this.setIncognitoIssue(INCOGNITO_UNVERIFIED);
       } else {
-        this.setIncognitoConflict(false);
+        this.setIncognitoIssue(null);
       }
     });
   }
 
-  private setIncognitoConflict(conflict: boolean): void {
-    if (conflict === this.incognitoConflict) return;
-    this.incognitoConflict = conflict;
-    if (this.routed()) this.report(this.appliedHealth());
-  }
-
-  private appliedHealth(): RoutingHealth {
-    return this.incognitoConflict && this.routed() ? INCOGNITO_CONFLICT : this.desiredHealth;
+  private setIncognitoIssue(issue: RoutingHealth | null): void {
+    if (issue === this.incognitoIssue) return;
+    this.incognitoIssue = issue;
+    this.publishHealth();
   }
 
   private flush(): void {
@@ -332,7 +351,7 @@ export class ChromeProxyManager {
     if (!this.desiredKey || this.inFlight || this.errorKey === this.desiredKey)
       return;
     if (this.appliedKey === this.desiredKey) {
-      this.report(this.appliedHealth());
+      this.report(this.desiredHealth);
       return;
     }
     this.inFlight = true;
@@ -414,6 +433,7 @@ export class ChromeProxyManager {
               );
               return;
             }
+            this.checkIncognito();
             if (warming) {
               if (key === this.desiredKey) this.report({ status: "blocked", message: "Preparing helper authentication — protected browsing is blocked." });
               void this.auth.prepare(port).then(() => {
@@ -445,7 +465,7 @@ export class ChromeProxyManager {
             // network change), past the point where it would arm itself.
             if (this.routed()) void this.auth.arm(port, this.armToken);
             this.syncSession();
-            if (key === this.desiredKey) this.report(this.appliedHealth());
+            if (key === this.desiredKey) this.report(this.desiredHealth);
             this.inFlight = false;
             if (key !== this.desiredKey) this.flush();
           });

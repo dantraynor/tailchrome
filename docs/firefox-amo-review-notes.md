@@ -54,7 +54,7 @@ Required in Firefox to keep the background context alive long enough to maintain
 
 ### `privacy` (optional)
 
-Requested from the popup the first time the user selects an exit node, and never at install or update. WebRTC can send UDP outside the extension's proxy and reveal the user's real public IP address to a page. While an exit node is selected, Tailchrome sets `privacy.network.webRTCIPHandlingPolicy` to `disable_non_proxied_udp`; it clears its setting when no exit node is selected. Tailchrome uses no other `privacy` setting. If the user declines, the exit node still works and the popup shows a warning.
+Requested from the popup the first time the user selects an exit node, and never at install or update. WebRTC can send UDP outside the extension's proxy and reveal the user's real public IP address to a page. While an exit node is selected, Tailchrome sets Firefox's `privacy.network.webRTCIPHandlingPolicy` to `proxy_only`. This also covers tabs loaded before the exit node was selected and can prevent calls from connecting. Tailchrome clears the setting when no exit node is selected. Tailchrome uses no other `privacy` setting. If the user declines, the exit node still works and the popup shows a warning.
 
 ## Data Transmission Disclosure
 

@@ -61,9 +61,6 @@ const TIMEZONE_APPROX_LOCATIONS: Record<string, ApproxLocation> = {
   "Pacific/Honolulu": { latitude: 21.3069, longitude: -157.8583, countryCode: "US" },
 };
 
-/** Persists search query within a single exit node sub-view session. */
-let exitNodeSearchQuery = "";
-
 // Persists expand/collapse state across sub-view re-renders.
 const expandedCountries = new Set<string>();
 let autoExpandDone = false;
@@ -77,14 +74,26 @@ export function renderExitNodes(
   state: TailscaleState,
   onBack: () => void
 ): void {
-  // Only reset the search query on initial open (not on state-driven re-renders).
-  const initialOpen = !root.querySelector(".exit-nodes-header");
-  if (initialOpen) {
-    exitNodeSearchQuery = "";
+  const allExitNodes = state.peers.filter((p) => p.exitNodeOption);
+  const searchable = allExitNodes.length > 4;
+  let view = root.querySelector<HTMLElement>(".exit-nodes-view");
+  if (!view || Boolean(view.querySelector(".peer-search")) !== searchable) {
+    view = createExitNodeView(searchable);
+    root.replaceChildren(view);
   }
-  root.textContent = "";
+
+  const list = view.querySelector<HTMLElement>(".exit-nodes-list")!;
+  const search = view.querySelector<HTMLInputElement>(".peer-search");
+  const refreshList = () => renderExitNodeList(list, state, allExitNodes, search?.value ?? "");
+  if (search) search.oninput = refreshList;
+  view.querySelector<HTMLButtonElement>(".exit-nodes-header button")!.onclick = onBack;
+  view.querySelector<HTMLInputElement>("#allow-lan")!.checked = state.prefs?.exitNodeAllowLANAccess ?? false;
+  refreshList();
+}
+
+function createExitNodeView(searchable: boolean): HTMLElement {
   const view = document.createElement("div");
-  view.className = "view";
+  view.className = "view exit-nodes-view";
 
   const header = document.createElement("div");
   header.className = "exit-nodes-header";
@@ -96,7 +105,6 @@ export function renderExitNodes(
   backIcon.appendChild(iconArrowLeft());
   backBtn.appendChild(backIcon);
   backBtn.appendChild(document.createTextNode(" Back"));
-  backBtn.addEventListener("click", onBack);
   header.appendChild(backBtn);
 
   const title = document.createElement("h3");
@@ -106,8 +114,7 @@ export function renderExitNodes(
 
   view.appendChild(header);
 
-  const allExitNodes = state.peers.filter((p) => p.exitNodeOption);
-  if (allExitNodes.length > 4) {
+  if (searchable) {
     const searchContainer = document.createElement("div");
     searchContainer.className = "peer-search-container";
 
@@ -115,22 +122,12 @@ export function renderExitNodes(
     searchInput.type = "text";
     searchInput.className = "peer-search";
     searchInput.placeholder = "Search exit nodes\u2026";
-    searchInput.value = exitNodeSearchQuery;
-    searchInput.addEventListener("input", () => {
-      exitNodeSearchQuery = searchInput.value;
-      // Re-render the node list below the search
-      const listContainer = view.querySelector<HTMLElement>(".exit-nodes-list");
-      if (listContainer) {
-        renderExitNodeList(listContainer, state, allExitNodes);
-      }
-    });
     searchContainer.appendChild(searchInput);
     view.appendChild(searchContainer);
   }
 
   const listContainer = document.createElement("div");
   listContainer.className = "exit-nodes-list";
-  renderExitNodeList(listContainer, state, allExitNodes);
   view.appendChild(listContainer);
 
   const lanRow = document.createElement("div");
@@ -139,7 +136,6 @@ export function renderExitNodes(
   const lanCheckbox = document.createElement("input");
   lanCheckbox.type = "checkbox";
   lanCheckbox.id = "allow-lan";
-  lanCheckbox.checked = state.prefs?.exitNodeAllowLANAccess ?? false;
   lanCheckbox.addEventListener("change", () => {
     sendMessage({
       type: "set-pref",
@@ -157,7 +153,7 @@ export function renderExitNodes(
   lanRow.appendChild(lanLabel);
   view.appendChild(lanRow);
 
-  root.appendChild(view);
+  return view;
 }
 
 function filterExitNodes(nodes: PeerInfo[], query: string): PeerInfo[] {
@@ -176,6 +172,7 @@ function renderExitNodeList(
   container: HTMLElement,
   state: TailscaleState,
   allExitNodes: PeerInfo[],
+  query: string,
 ): void {
   if (!container.dataset.kbnav) {
     addListKeyboardNav(container, ".exit-node-row");
@@ -183,7 +180,7 @@ function renderExitNodeList(
   }
   container.textContent = "";
 
-  const filtered = filterExitNodes(allExitNodes, exitNodeSearchQuery);
+  const filtered = filterExitNodes(allExitNodes, query);
   const recommendedMullvad = selectRecommendedMullvadExitNode(allExitNodes);
   const selectedExitNodeID = effectiveSelectedExitNodeID(state);
   const selectedExitNode = selectedExitNodeID
@@ -192,7 +189,7 @@ function renderExitNodeList(
     : null;
 
   // Recommended Mullvad exit node (hidden when searching)
-  if (!exitNodeSearchQuery && recommendedMullvad) {
+  if (!query && recommendedMullvad) {
     const suggestSection = document.createElement("div");
     suggestSection.className = "exit-nodes-section exit-nodes-section--suggested";
 
@@ -220,7 +217,7 @@ function renderExitNodeList(
   }
 
   // "None" option (hidden when searching)
-  if (!exitNodeSearchQuery) {
+  if (!query) {
     const noneRow = createExitNodeRow(
       "None (direct connection)",
       null,
@@ -234,7 +231,7 @@ function renderExitNodeList(
   const { own, mullvad, shared } = groupExitNodes(filtered);
   const hasAnyNodes = own.length > 0 || mullvad.length > 0 || shared.length > 0;
 
-  if (!hasAnyNodes && exitNodeSearchQuery) {
+  if (!hasAnyNodes && query) {
     const noResults = document.createElement("div");
     noResults.className = "empty-state";
     const noResultsTitle = document.createElement("div");

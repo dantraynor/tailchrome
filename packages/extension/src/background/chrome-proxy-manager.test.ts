@@ -1094,6 +1094,7 @@ describe("Chrome proxy authentication routing bootstrap", () => {
       const mock = chrome as unknown as { windows?: unknown };
       mock.windows = {
         onCreated: { addListener: (listener: (window: { incognito: boolean }) => void) => { opened.push(listener); } },
+        onRemoved: { addListener: vi.fn() },
         getAll: (_query: unknown, callback: (windows: Array<{ incognito: boolean }>) => void) => callback([]),
       };
       onTestFinished(() => { delete mock.windows; });
@@ -1111,10 +1112,9 @@ describe("Chrome proxy authentication routing bootstrap", () => {
       expect(pac).not.toContain("tailchromeArmed");
       expect(loadPAC(pac, Date.now() + 60_000)("https://example.com/", "example.com")).toBe("PROXY 127.0.0.1:1055");
 
-      // The mock rejects private scopes like Chrome without a private window,
-      // so only the start-up reconciliation ever cleared that scope.
+      // A failed write still needs a clear when the user releases routing.
       manager.clear();
-      expect(clear.mock.calls.filter(([details]) => details.scope === "incognito_session_only")).toHaveLength(1);
+      expect(clear.mock.calls.filter(([details]) => details.scope === "incognito_session_only")).toHaveLength(2);
     });
 
     // A browser with private windows the extension may use: private-scope
@@ -1122,11 +1122,15 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     function privateWindows(initial: chrome.proxy.ProxyConfig | null = null) {
       const store = { value: initial, control: "controlled_by_this_extension" };
       const opened: Array<(window: { incognito: boolean }) => void> = [];
+      const removed: Array<() => void> = [];
+      let windowCount = 0;
       const changed: Array<(details: { incognitoSpecific?: boolean; value: unknown; levelOfControl: string }) => void> = [];
       const mock = chrome as unknown as { windows?: unknown };
       mock.windows = {
         onCreated: { addListener: (listener: (window: { incognito: boolean }) => void) => { opened.push(listener); } },
-        getAll: (_query: unknown, callback: (windows: Array<{ incognito: boolean }>) => void) => callback([]),
+        onRemoved: { addListener: (listener: () => void) => { removed.push(listener); } },
+        getAll: (_query: unknown, callback: (windows: Array<{ incognito: boolean }>) => void) =>
+          callback(windowCount ? [{ incognito: true }] : []),
       };
       onTestFinished(() => { delete mock.windows; });
       vi.spyOn(chrome.proxy.settings.onChange, "addListener").mockImplementation(listener => { changed.push(listener as never); });
@@ -1148,14 +1152,25 @@ describe("Chrome proxy authentication routing bootstrap", () => {
         return Promise.resolve();
       });
       vi.spyOn(chrome.proxy.settings, "get").mockImplementation((details, callback) => {
+        if (details.incognito && store.control === "controlled_by_other_extensions") {
+          callback!({ value: { mode: "direct" }, levelOfControl: store.control, incognitoSpecific: true });
+          return Promise.resolve({} as never);
+        }
         if (!details.incognito || !store.value) return get(details, callback!);
         callback!({ value: store.value, levelOfControl: store.control, incognitoSpecific: true } as never);
         return Promise.resolve({} as never);
       });
       return {
         store, privateSets, privateClears,
-        open: () => opened[0]!({ incognito: true }),
-        change: () => changed[0]!({ incognitoSpecific: true, value: store.value, levelOfControl: store.control }),
+        open: () => {
+          windowCount++;
+          opened[0]!({ incognito: true });
+        },
+        close: () => {
+          if (--windowCount === 0) store.value = null;
+          removed[0]!();
+        },
+        change: (incognitoSpecific = true) => changed[0]!({ incognitoSpecific, value: store.value, levelOfControl: store.control }),
       };
     }
 
@@ -1197,10 +1212,56 @@ describe("Chrome proxy authentication routing bootstrap", () => {
       await activate();
       browser.open();
       expect(browser.privateSets).toHaveBeenCalledTimes(1);
-      browser.store.value = null;
-      browser.change();
+      browser.close();
       browser.open();
       expect(browser.privateSets).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps private conflicts visible across proxy errors, helper loss, and recovery of private control", async () => {
+      const browser = privateWindows();
+      const { manager, report, onError } = await activate();
+      browser.open();
+      browser.store.control = "controlled_by_other_extensions";
+      browser.change();
+      onError({ error: "net::ERR_PROXY_CONNECTION_FAILED", details: "", fatal: true });
+      expect(report).toHaveBeenLastCalledWith({
+        status: "conflicted", message: expect.stringContaining("The proxy is unavailable"),
+      });
+      expect(report.mock.lastCall![0].message).toContain("Private windows");
+
+      manager.setProxySession(null);
+      manager.apply(exitState());
+      expect(browser.store.value).toBeNull();
+      expect(report).toHaveBeenLastCalledWith({
+        status: "conflicted", message: expect.stringContaining("Helper authentication unavailable"),
+      });
+      expect(report.mock.lastCall![0].message).toContain("Private windows");
+
+      browser.store.control = "controlled_by_this_extension";
+      browser.change(false); // The private profile now inherits the regular blocked PAC.
+      expect(report).toHaveBeenLastCalledWith({
+        status: "blocked", message: "Helper authentication unavailable — protected browsing is blocked.",
+      });
+      browser.store.control = "controlled_by_other_extensions";
+      browser.change();
+      expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "conflicted" }));
+      manager.clear();
+      expect(report).toHaveBeenLastCalledWith({ status: "inactive", message: "" });
+    });
+
+    it("checks private ownership when a window opens during an outage and clears the warning after the last one closes", () => {
+      const browser = privateWindows();
+      const manager = new ChromeProxyManager();
+      const report = vi.fn();
+      manager.setRoutingHealthListener(report);
+      manager.apply(exitState());
+      browser.store.control = "controlled_by_other_extensions";
+      browser.open();
+      browser.open();
+      browser.close();
+      expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "conflicted" }));
+      browser.close();
+      expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "blocked" }));
     });
   });
 

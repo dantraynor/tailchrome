@@ -34,6 +34,50 @@ function mullvadPeer(overrides: Partial<PeerInfo> = {}) {
   });
 }
 
+it("preserves the focused search and filters the latest peers after a status update", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  try {
+    const peers = Array.from({ length: 5 }, (_, i) =>
+      makePeer({ id: String(i), hostname: `node-${i}`, exitNodeOption: true }),
+    );
+    renderExitNodes(root, baseState({ peers }), () => {});
+    const search = root.querySelector<HTMLInputElement>(".peer-search")!;
+    search.focus();
+    search.value = "node";
+    search.dispatchEvent(new Event("input"));
+    search.setSelectionRange(1, 3);
+
+    const tokyo = makePeer({ id: "tokyo", hostname: "tokyo", dnsName: "tokyo.example.ts.net.", exitNodeOption: true });
+    renderExitNodes(root, baseState({ peers: [...peers, tokyo] }), () => {});
+    expect(document.activeElement).toBe(search);
+    expect([search.selectionStart, search.selectionEnd]).toEqual([1, 3]);
+    search.value = "tokyo";
+    search.dispatchEvent(new Event("input"));
+    expect(root.querySelector(".exit-nodes-list")!.textContent).toContain("tokyo");
+  } finally {
+    root.remove();
+  }
+});
+
+it("shows all remaining choices when the peer count drops below the search threshold", () => {
+  const root = document.createElement("div");
+  const peers = Array.from({ length: 5 }, (_, i) =>
+    makePeer({ id: String(i), hostname: `node-${i}`, dnsName: "", exitNodeOption: true }),
+  );
+  renderExitNodes(root, baseState({ peers }), () => {});
+  const search = root.querySelector<HTMLInputElement>(".peer-search")!;
+  search.value = "node-4";
+  search.dispatchEvent(new Event("input"));
+  expect(root.querySelectorAll(".exit-node-row")).toHaveLength(1);
+
+  const remaining = peers.slice(0, 4);
+  renderExitNodes(root, baseState({ peers: remaining }), () => {});
+  expect(root.querySelector(".peer-search")).toBeNull();
+  expect(Array.from(root.querySelectorAll(".exit-node-name"), (el) => el.textContent)).toEqual([
+    "None (direct connection)", ...remaining.map((peer) => peer.hostname),
+  ]);
+});
+
 describe("selectRecommendedMullvadExitNode", () => {
   it("ignores non-Mullvad exit nodes", () => {
     const homeExit = makePeer({

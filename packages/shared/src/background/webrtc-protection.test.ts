@@ -19,7 +19,10 @@ describe("WebRTCProtection", () => {
     set: ReturnType<typeof vi.fn>;
     get: ReturnType<typeof vi.fn>;
     clear: ReturnType<typeof vi.fn>;
-    onChange: { addListener: (fn: () => void) => void };
+    onChange: {
+      hasListener: (fn: () => void) => boolean;
+      addListener: (fn: () => void) => void;
+    };
   };
   let reports: WebRTCHealth[];
 
@@ -34,7 +37,10 @@ describe("WebRTCProtection", () => {
     privateValue = null;
     changed = [];
     setting = {
-      onChange: { addListener: (fn: () => void) => { changed.push(fn); } },
+      onChange: {
+        hasListener: (fn) => changed.includes(fn),
+        addListener: (fn) => { changed.push(fn); },
+      },
       set: vi.fn(async (details: { value: string }) => {
         value = details.value;
         levelOfControl = "controlled_by_this_extension";
@@ -150,6 +156,30 @@ describe("WebRTCProtection", () => {
     removed[0]!();
 
     expect((await settled(2)).status).toBe("permission-required");
+  });
+
+  it("resumes live Firefox warnings after the privacy permission is granted again", async () => {
+    const protection = create("firefox");
+    protection.sync(true);
+    await settled(1);
+    expect(changed).toHaveLength(1);
+
+    held = false;
+    changed.length = 0; // Firefox removes listeners registered under the revoked permission.
+    removed[0]!();
+    expect((await settled(2)).status).toBe("permission-required");
+
+    held = true;
+    added[0]!();
+    expect((await settled(3)).status).toBe("active");
+    protection.recheck();
+    await settled(4);
+    expect(changed).toHaveLength(1);
+
+    value = "default";
+    levelOfControl = "controlled_by_other_extensions";
+    changed[0]!();
+    expect((await settled(5)).status).toBe("conflicted");
   });
 
   it("reports another extension controlling the setting", async () => {

@@ -25,7 +25,6 @@ export class WebRTCProtection {
   private wanted: boolean | null = null;
   private chain: Promise<void> = Promise.resolve();
   private readonly policy: string;
-  private watching = false;
 
   constructor(
     private readonly browserKind: BrowserKind,
@@ -42,17 +41,17 @@ export class WebRTCProtection {
   // Another extension can take the setting over while a side panel stays
   // open, with no change to the selection or to this extension's permissions.
   private watch(setting: Setting | undefined): void {
-    if (this.watching || !setting?.onChange) return;
     try {
-      setting.onChange.addListener(() => this.verify());
-      this.watching = true;
+      const changes = setting?.onChange;
+      // Firefox drops this registration when the privacy permission is revoked.
+      if (changes && !changes.hasListener(this.verify)) changes.addListener(this.verify);
     } catch {
       // The browser does not report changes; popup opens still recheck.
     }
   }
 
   /** Reports who controls the setting now, without writing it. */
-  private verify(): void {
+  private readonly verify = (): void => {
     this.chain = this.chain
       .then(async () => {
         const setting = chrome.privacy?.network?.webRTCIPHandlingPolicy;
@@ -63,7 +62,7 @@ export class WebRTCProtection {
       .catch((err) => {
         console.warn("[Background] WebRTC protection check failed:", err);
       });
-  }
+  };
 
   // A higher-priority extension can weaken the policy for private windows
   // only, so those are read as well when the extension can see them.
