@@ -111,7 +111,7 @@ jobs:
           diff -qr "$original_dir" "$rebuilt_dir"
           popd >/dev/null
       - name: Upload reviewed build outputs
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: build-output
           retention-days: 7
@@ -193,7 +193,7 @@ jobs:
             codesign --verify --verbose=2 -R="notarized" --check-notarization "$bin"
           done
       - name: Upload final Darwin binaries
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: signed-darwin
           retention-days: 7
@@ -290,7 +290,7 @@ jobs:
           xcrun stapler validate "$user_app"
           spctl --assess --type execute --verbose=2 "$user_app"
       - name: Upload final macOS installers
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: signed-macos-package
           retention-days: 7
@@ -328,7 +328,7 @@ jobs:
             -SourceSha "$env:SOURCE_SHA" `
             -EvidencePath .\windows-arm64-smoke.json
       - name: Upload native ARM64 smoke evidence
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: windows-arm64-smoke
           retention-days: 7
@@ -388,7 +388,7 @@ jobs:
             exit 1
           fi
       - name: Upload final Linux packages
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: linux-packages
           retention-days: 7
@@ -595,7 +595,7 @@ jobs:
           "msi_sha256=$msiHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - name: Upload final Windows bundle
         id: upload-windows
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: signed-windows
           retention-days: 7
@@ -1265,7 +1265,7 @@ jobs:
           }
       - name: Upload automated Defender evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-defender-evidence
           retention-days: 7
@@ -1518,7 +1518,7 @@ jobs:
         with:
           subject-path: candidate/release/*
       - name: Upload immutable release candidate
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: helper-release-candidate
           path: candidate/
