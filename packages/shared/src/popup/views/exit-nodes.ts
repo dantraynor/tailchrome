@@ -78,6 +78,9 @@ export function renderExitNodes(
 ): void {
   // Only reset the search query on initial open (not on state-driven re-renders).
   const initialOpen = !root.querySelector(".exit-nodes-header");
+  const focusedSearch = initialOpen
+    ? null
+    : root.querySelector<HTMLInputElement>(".peer-search:focus");
   if (initialOpen) {
     exitNodeSearchQuery = "";
   }
@@ -157,6 +160,15 @@ export function renderExitNodes(
   view.appendChild(lanRow);
 
   root.appendChild(view);
+  if (focusedSearch) {
+    const search = view.querySelector<HTMLInputElement>(".peer-search");
+    search?.focus({ preventScroll: true });
+    search?.setSelectionRange(
+      focusedSearch.selectionStart,
+      focusedSearch.selectionEnd,
+      focusedSearch.selectionDirection ?? undefined,
+    );
+  }
 }
 
 function filterExitNodes(nodes: PeerInfo[], query: string): PeerInfo[] {
