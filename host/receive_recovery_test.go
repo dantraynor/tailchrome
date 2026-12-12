@@ -41,8 +41,11 @@ func TestReceivePathStalled(t *testing.T) {
 		{"no health", nil, false},
 		{"healthy", &health.State{}, false},
 		{"IPv4 stopped", receiveFuncHealth("ReceiveIPv4"), true},
+		{"IPv4 socket 0 stopped", receiveFuncHealth("ReceiveIPv4:0"), true},
+		{"IPv4 socket 1 stopped", receiveFuncHealth("ReceiveIPv4:1"), true},
 		// Networks without IPv6 report this permanently while IPv4 works.
 		{"IPv6 stopped", receiveFuncHealth("ReceiveIPv6"), false},
+		{"IPv6 socket stopped", receiveFuncHealth("ReceiveIPv6:0"), false},
 		{"DERP stopped", receiveFuncHealth("ReceiveDERP"), false},
 		{"other warning", &health.State{Warnings: map[health.WarnableCode]health.UnhealthyState{
 			tsconst.HealthWarnableNetworkStatus: {WarnableCode: tsconst.HealthWarnableNetworkStatus},
@@ -64,6 +67,12 @@ func TestRestartedSessionPrefsKeepExitNode(t *testing.T) {
 	if !got.ShieldsUpSet || !got.ShieldsUp || !got.ExitNodeIDSet || got.ExitNodeID != "nExit" || got.ExitNodeIPSet {
 		t.Fatalf("restart prefs = %+v, want saved settings and exit node ID", got)
 	}
+	prefs.AutoExitNode = ipn.AnyExitNode
+	got = restartedSessionPrefs(prefs)
+	if !got.AutoExitNodeSet || got.AutoExitNode != ipn.AnyExitNode || got.ExitNodeIDSet || got.ExitNodeIPSet {
+		t.Fatalf("restart prefs = %+v, want automatic selection without pinning the resolved exit node", got)
+	}
+	prefs.AutoExitNode = ""
 
 	prefs.ExitNodeID = ""
 	prefs.ExitNodeIP = netip.MustParseAddr("100.64.0.9")
@@ -114,6 +123,10 @@ func TestWatchIPNBusSchedulesRecoveryForStoppedIPv4Receive(t *testing.T) {
 	send(ipn.Notify{State: new(ipn.Running)})
 	check(true, true)
 	send(ipn.Notify{Health: &health.State{}})
+	check(false, false)
+	send(ipn.Notify{Health: receiveFuncHealth("ReceiveIPv4:1")})
+	check(true, true)
+	send(ipn.Notify{Health: receiveFuncHealth("ReceiveIPv6:1")})
 	check(false, false)
 }
 

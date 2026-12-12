@@ -370,7 +370,7 @@ Defined in `packages/shared/src/constants.ts`:
 
 ## Native Host Internals
 
-The native host is a Go binary at `host/` using `tailscale.com/tsnet` pinned to `v1.103.0-pre.0.20260819151608-90ed0bcf4bc2`. This revision includes the UDP DNS routing fix and the security fixes from v1.102.3; see [Split DNS](split-dns.md).
+The native host is a Go binary at `host/` using `tailscale.com/tsnet`. See [host/go.mod](../host/go.mod) for the pinned version and [Split DNS](split-dns.md) for DNS routing behavior.
 
 ### Files
 
@@ -914,9 +914,9 @@ tailchrome/
 
 ### Prerequisites
 
-- Go 1.26.6+ (per `host/go.mod`)
-- Node.js 22+
-- pnpm (via corepack)
+- Go matching the `go` directive in [host/go.mod](../host/go.mod) or newer
+- Node.js 26 for parity with CI
+- The pnpm version pinned in [package.json](../package.json) (install Corepack if needed, then run `corepack enable`)
 - Desktop Chrome or Firefox for testing
 
 ### Commands
@@ -1377,7 +1377,7 @@ Full listing text: [STORE_LISTING.md](STORE_LISTING.md)
 ## Contributing
 
 1. Fork the repo and clone locally
-2. Install dependencies: Go 1.26.6+, Node.js 22+, pnpm (via `corepack enable`)
+2. Install the [build prerequisites](#prerequisites).
 3. `pnpm install --frozen-lockfile`
 4. Build: `pnpm build:chrome`, `pnpm build:firefox`, `make host`
 5. Load extension in browser for testing:
@@ -1402,8 +1402,8 @@ Full guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 Key dependencies in `host/go.mod`:
 
 
-| Dependency          | Version  | Purpose                                                |
-| ------------------- | -------- | ------------------------------------------------------ |
-| `tailscale.com`     | v1.103.0-pre.0.20260819151608-90ed0bcf4bc2 | tsnet, local client, IPN, socks5, proxymux, web client |
-| `golang.org/x/term` | v0.45.0  | Terminal detection for auto-install                    |
-| `golang.org/x/sys`  | v0.47.0  | System calls                                           |
+| Dependency          | Purpose                                                |
+| ------------------- | ------------------------------------------------------ |
+| `tailscale.com`     | tsnet, local client, IPN, socks5, proxymux, web client |
+| `golang.org/x/term` | Terminal detection for auto-install                    |
+| `golang.org/x/sys`  | System calls                                           |

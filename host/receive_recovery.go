@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"tailscale.com/client/local"
@@ -19,8 +20,8 @@ import (
 // connected. Restarting the tsnet server recreates the goroutines, which is
 // what killing and respawning the helper used to do by hand.
 //
-// Only ReceiveIPv4 triggers a restart. ReceiveIPv6 can stop on networks
-// without IPv6, where the node still works over IPv4.
+// Only IPv4 receive functions trigger a restart. ReceiveIPv6 can stop on
+// networks without IPv6, where the node still works over IPv4.
 const stalledReceiveFunc = "ReceiveIPv4"
 
 const (
@@ -41,7 +42,9 @@ func receivePathStalled(state *health.State) bool {
 		return false
 	}
 	w, ok := state.Warnings[tsconst.HealthWarnableMagicsockReceiveFuncError]
-	return ok && w.Args[health.ArgMagicsockFunctionName] == stalledReceiveFunc
+	name := w.Args[health.ArgMagicsockFunctionName]
+	// MagicSock appends the socket index when it opens multiple UDP sockets.
+	return ok && (name == stalledReceiveFunc || strings.HasPrefix(name, stalledReceiveFunc+":"))
 }
 
 // updateReceiveRecoveryLocked keeps one worker per uninterrupted stall on a
@@ -170,6 +173,9 @@ func (h *Host) restartSession(prefs *ipn.Prefs) error {
 func restartedSessionPrefs(prefs *ipn.Prefs) *ipn.MaskedPrefs {
 	mp := restoredStartupPrefs(prefs)
 	switch {
+	case prefs.AutoExitNode.IsSet():
+		mp.AutoExitNode = prefs.AutoExitNode
+		mp.AutoExitNodeSet = true
 	case !prefs.ExitNodeID.IsZero():
 		mp.ExitNodeID = prefs.ExitNodeID
 		mp.ExitNodeIDSet = true

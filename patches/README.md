@@ -1,6 +1,6 @@
 # Dependency patches
 
-`addons-linter@10.10.0.patch` uses `probe-image-size` for image metadata instead
+`addons-linter@10.17.0.patch` uses `probe-image-size` for image metadata instead
 of the vulnerable `image-size` dependency. Its dependency replacement is declared
 in the root pnpm configuration.
 
