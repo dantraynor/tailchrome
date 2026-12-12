@@ -23,6 +23,8 @@ type Request struct {
 	// Start, so without this hint the node connects on every browser launch
 	// even when auto-connect is off (#90). Nil preserves that legacy behavior.
 	WantRunning *bool `json:"wantRunning,omitempty"`
+	// Opt in to receiving the routing data for truncated statuses in separate frames.
+	AcceptPeerRoutePages bool `json:"acceptPeerRoutePages,omitempty"`
 
 	// For send-file
 	FileName   string `json:"fileName,omitempty"`
@@ -43,6 +45,7 @@ type Reply struct {
 	Init               *InitReply             `json:"init,omitempty"`
 	Pong               *PongReply             `json:"pong,omitempty"`
 	Status             *StatusUpdate          `json:"status,omitempty"`
+	PeerRoutePage      *PeerRoutePage         `json:"peerRoutePage,omitempty"`
 	Profiles           *ProfilesReply         `json:"profiles,omitempty"`
 	ExitNodeSuggestion *ExitNodeSuggestion    `json:"exitNodeSuggestion,omitempty"`
 	FileSendProgress   *FileSendProgressReply `json:"fileSendProgress,omitempty"`
@@ -94,10 +97,22 @@ type StatusUpdate struct {
 	ExitNode        *PeerInfo  `json:"exitNode,omitempty"`
 	Peers           []PeerInfo `json:"peers"`
 	PeersTruncated  bool       `json:"peersTruncated,omitempty"`
+	PeerRoutePages  int        `json:"peerRoutePages,omitempty"`
 	TotalPeers      int        `json:"totalPeers,omitempty"`
 	Prefs           *PrefsView `json:"prefs,omitempty"`
 	Health          []string   `json:"health"`
 	Error           string     `json:"error,omitempty"`
+}
+
+// PeerRoutes contains the peer-derived browser routing rules for one status.
+type PeerRoutes struct {
+	ShortNames  []string `json:"shortNames"`
+	SubnetCIDRs []string `json:"subnetCIDRs"`
+}
+
+type PeerRoutePage struct {
+	Index int `json:"index"`
+	PeerRoutes
 }
 
 // PrefsView is a simplified view of the Tailscale preferences for the extension.

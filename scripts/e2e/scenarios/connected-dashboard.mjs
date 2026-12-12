@@ -24,10 +24,16 @@ export async function run({ openPopup }) {
     await expectText(page, "browser-node");
     await expectText(page, `Native helper ${expectedHostVersion}`);
     await expectText(page, "Network lock is enabled");
-    await expectText(page, "router");
     await expectText(page, "laptop");
-    await page.waitForFunction(() => document.querySelectorAll(".peer-item").length === 5);
+    // The preview lists online devices by name, whatever order the helper sends.
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll(".peer-name")]
+          .map((el) => el.textContent)
+          .join(" ") === "exit-london exit-sf exit-tokyo exitbox laptop",
+    );
     await clickText(page, "View all", ".peer-list-toggle");
+    await expectText(page, "router");
     await expectText(page, "archive");
     await clickText(page, "Profile", ".setting-row-profile");
     await expectText(page, "Profiles");

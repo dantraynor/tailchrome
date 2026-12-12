@@ -230,6 +230,7 @@ interface StatusUpdate {
   exitNode: ExitNodeInfo | null;
   peers: PeerInfo[];
   peersTruncated?: boolean;          // True if the 1 MiB reply cap omitted peers
+  peerRoutePages?: number;           // Complete peer routing data sent in preceding frames
   totalPeers?: number;               // Full count before truncation
   prefs: TailscalePrefs | null;
   health: string[];
@@ -243,7 +244,7 @@ If the helper advertises `supportsAuthKeyLogin`, the login view also offers "Use
 
 `set-prefs.prefs.controlURL` uses an empty string for Tailscale's default control plane and an HTTP(S) URL for a custom server. The helper validates the URL and preferences before switching to an empty local profile. The new profile clears server-scoped exit-node state and requires a fresh login. The previous account remains in Profiles, and failures attempt to restore its identity and preferences. Switching does not require remote logout. Settings for the pending login survive a helper restart.
 
-If a status payload would exceed the browser's 1 MiB native-message limit, the helper removes peers from the end until it fits and sets `peersTruncated` plus `totalPeers`. The popup displays a health warning instead of silently losing all status updates on very large tailnets.
+If a status payload would exceed the browser's 1 MiB native-message limit, the helper removes peers from the end until it fits and sets `peersTruncated` plus `totalPeers`. The popup displays a health warning with the visible device count. Extensions that send `acceptPeerRoutePages` at init receive the full set of MagicDNS short names and subnet routes in numbered `peerRoutePage` messages immediately before the truncated status. The extension applies those pages together when the status arrives.
 
 Each `PeerInfo` includes: `id`, `hostname`, `dnsName`, `tailscaleIPs[]`, `os`, `online`, `active`, `exitNode`, `exitNodeOption`, `isSubnetRouter`, `subnets[]`, `tags[]`, `rxBytes`, `txBytes`, `lastSeen`, `lastHandshake`, `keyExpiry`, `location?`, `taildropTarget`, `sshHost`, `userId`, `userName`, `userLoginName`, `userProfilePicURL`.
 

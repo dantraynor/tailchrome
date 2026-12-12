@@ -195,7 +195,11 @@ function renderExitNodeList(
   container.textContent = "";
 
   const filtered = filterExitNodes(allExitNodes, exitNodeSearchQuery);
-  const recommendedMullvad = selectRecommendedMullvadExitNode(allExitNodes);
+  // The recommendation is hidden while searching; skip ranking every Mullvad
+  // node on each keystroke.
+  const recommendedMullvad = exitNodeSearchQuery
+    ? null
+    : selectRecommendedMullvadExitNode(allExitNodes);
   const selectedExitNodeID = effectiveSelectedExitNodeID(state);
   const selectedExitNode = selectedExitNodeID
     ? allExitNodes.find((node) => node.id === selectedExitNodeID) ??
@@ -306,15 +310,25 @@ export function selectRecommendedMullvadExitNode(
   nodes: PeerInfo[],
   clientLocation: ApproxLocation | null = currentApproxLocation(),
 ): PeerInfo | null {
-  const candidates = nodes.filter(
-    (node) =>
-      node.exitNodeOption &&
-      isMullvadExitNodePeer(node) &&
-      hasLocationLabel(node.location),
-  );
-
-  candidates.sort((a, b) => compareRecommendedMullvadExitNodes(a, b, clientLocation));
-  return candidates[0] ?? null;
+  // Only the best candidate is needed, so scan instead of sorting. Ties keep
+  // the earlier node, as a stable sort would.
+  let best: PeerInfo | null = null;
+  for (const node of nodes) {
+    if (
+      !node.exitNodeOption ||
+      !isMullvadExitNodePeer(node) ||
+      !hasLocationLabel(node.location)
+    ) {
+      continue;
+    }
+    if (
+      best === null ||
+      compareRecommendedMullvadExitNodes(node, best, clientLocation) < 0
+    ) {
+      best = node;
+    }
+  }
+  return best;
 }
 
 function renderFlatSection(
@@ -401,7 +415,7 @@ function renderMullvadSection(
     cityList.style.display = isExpanded ? "block" : "none";
 
     for (const city of country.cities) {
-      const bestNode = city.nodes.find((n) => n.online) ?? city.nodes[0];
+      const bestNode = bestCityNode(city.nodes);
       if (!bestNode) continue;
       const cityHasSelection = city.nodes.some(
         (n) => selectedExitNodeID === n.id
@@ -441,6 +455,25 @@ function renderMullvadSection(
   }
 
   parent.appendChild(section);
+}
+
+/**
+ * The server a city row selects: an online one where possible, then the
+ * highest location priority, as Tailscale's own clients choose within a city.
+ */
+function bestCityNode(nodes: PeerInfo[]): PeerInfo | undefined {
+  let best: PeerInfo | undefined;
+  for (const node of nodes) {
+    if (
+      !best ||
+      (node.online && !best.online) ||
+      (node.online === best.online &&
+        (node.location?.priority ?? 0) > (best.location?.priority ?? 0))
+    ) {
+      best = node;
+    }
+  }
+  return best;
 }
 
 function createExitNodeRow(

@@ -18,7 +18,7 @@ import (
 // Exit DNS remains active when accepting the tailnet's DNS configuration is off.
 // Capture the selected peer's literal endpoint and never use the system resolver
 // or follow an HTTP redirect. Returned addresses still require destination checks.
-func queryExitProxyDNS(ctx context.Context, nm *netmap.NetworkMap, exitNodeID, network, hostname string, dial func(context.Context, string, string) (net.Conn, error)) ([]netip.Addr, error) {
+func queryExitProxyDNS(ctx context.Context, nm *netmap.NetworkMap, exitNodeID, network, hostname string, sessionCurrent func() bool, dial func(context.Context, string, string) (net.Conn, error)) ([]netip.Addr, error) {
 	host, valid := dnsName(hostname)
 	if !valid || nm == nil || exitNodeID == "" {
 		return nil, errProxyDestinationDenied
@@ -33,7 +33,8 @@ func queryExitProxyDNS(ctx context.Context, nm *netmap.NetworkMap, exitNodeID, n
 					return nil, errProxyDestinationDenied
 				}
 				return dial(ctx, network, endpoint)
-			}, DisableKeepAlives: true}
+			}}
+			// The A and AAAA queries share one connection to the exit node.
 			defer transport.CloseIdleConnections()
 			client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			var addresses []netip.Addr
@@ -53,6 +54,10 @@ func queryExitProxyDNS(ctx context.Context, nm *netmap.NetworkMap, exitNodeID, n
 					return nil, err
 				}
 				req.Header.Set("Content-Type", "application/dns-message")
+				// A reused connection skips the dialer's session-generation check.
+				if !sessionCurrent() {
+					return nil, errProxyDestinationDenied
+				}
 				res, err := client.Do(req)
 				if err != nil {
 					return nil, err

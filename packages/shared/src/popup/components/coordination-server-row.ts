@@ -184,8 +184,13 @@ interface CoordEditState {
   selEnd: number | null;
 }
 
+// Scoped to the editor: the auth-key field borrows the input's class for its
+// styling and comes first in the login view.
+const COORD_INPUT_SELECTOR =
+  ".coordination-server-editor .coordination-server-input";
+
 function readFocusedCoordEdit(root: ParentNode): CoordEditState | null {
-  const input = root.querySelector<HTMLInputElement>(".coordination-server-input");
+  const input = root.querySelector<HTMLInputElement>(COORD_INPUT_SELECTOR);
   if (!input || document.activeElement !== input) return null;
   return {
     value: input.value,
@@ -196,7 +201,7 @@ function readFocusedCoordEdit(root: ParentNode): CoordEditState | null {
 }
 
 function restoreCoordEdit(root: ParentNode, edit: CoordEditState): void {
-  const input = root.querySelector<HTMLInputElement>(".coordination-server-input");
+  const input = root.querySelector<HTMLInputElement>(COORD_INPUT_SELECTOR);
   if (!input) return;
   input.value = edit.value;
   input.dataset["dirty"] = edit.dirty ? "true" : "false";

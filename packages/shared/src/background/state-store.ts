@@ -98,12 +98,14 @@ export class StateStore {
       selfNode: status.selfNode
         ? { ...status.selfNode, tailscaleIPs: status.selfNode.tailscaleIPs ?? [] }
         : null,
-      peers: peers.map((p: PeerInfo) => ({
-        ...p,
-        tailscaleIPs: p.tailscaleIPs ?? [],
-        subnets: p.subnets ?? [],
-        tags: p.tags ?? [],
-      })),
+      peers: peers
+        .map((p: PeerInfo) => ({
+          ...p,
+          tailscaleIPs: p.tailscaleIPs ?? [],
+          subnets: p.subnets ?? [],
+          tags: p.tags ?? [],
+        }))
+        .sort(comparePeers),
       exitNode: status.exitNode ?? null,
       magicDNSSuffix: status.magicDNSSuffix,
       splitDNSDomains: status.splitDNSDomains ?? [],
@@ -137,6 +139,29 @@ export class StateStore {
       }
     }
   }
+}
+
+/** The machine name a peer is listed under: its first MagicDNS label. */
+function peerSortName(peer: PeerInfo): string {
+  const label = (peer.dnsName ?? "").split(".")[0]!.trim();
+  return (label || peer.hostname || "").toLowerCase();
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Orders peers by machine name. Helpers that predate sorted status replies
+ * list peers in a different random order on every update, which reshuffled
+ * the device list each time; current helpers already send this order.
+ */
+function comparePeers(a: PeerInfo, b: PeerInfo): number {
+  return (
+    compareText(peerSortName(a), peerSortName(b)) ||
+    compareText(a.dnsName ?? "", b.dnsName ?? "") ||
+    compareText(a.id, b.id)
+  );
 }
 
 function nextPendingExitNodeID(

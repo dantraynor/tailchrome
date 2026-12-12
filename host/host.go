@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/client/local"
@@ -37,7 +38,8 @@ type Host struct {
 	stdin  io.Reader
 	stdout io.Writer
 
-	mu sync.Mutex // protects writes to stdout
+	mu                   sync.Mutex // protects writes to stdout
+	acceptPeerRoutePages atomic.Bool
 
 	// commandMu serializes the native dispatcher with web logout, recovery and shutdown.
 	// Besides account transitions, this protects dispatcher-owned startup
@@ -172,40 +174,85 @@ func (h *Host) send(reply Reply) {
 		return
 	}
 
+	frames := [][]byte{data}
 	if len(data) > maxMessageSize && reply.Status != nil {
-		data, err = truncateStatusReply(reply)
+		frames, err = truncateStatusReply(reply, h.acceptPeerRoutePages.Load())
 		if err != nil {
 			log.Printf("failed to truncate status reply: %v", err)
 			return
 		}
 	}
 
-	if len(data) > maxMessageSize {
-		log.Printf("reply too large (%d bytes), dropping", len(data))
-		return
+	for _, frame := range frames {
+		if len(frame) > maxMessageSize {
+			log.Printf("reply too large (%d bytes), dropping", len(frame))
+			return
+		}
 	}
 
+	// Route pages and the status that consumes them must stay contiguous.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if err := binary.Write(h.stdout, binary.LittleEndian, uint32(len(data))); err != nil {
-		log.Printf("failed to write reply length: %v", err)
-		return
-	}
-	if _, err := h.stdout.Write(data); err != nil {
-		log.Printf("failed to write reply body: %v", err)
-		return
+	for _, frame := range frames {
+		if err := binary.Write(h.stdout, binary.LittleEndian, uint32(len(frame))); err != nil {
+			log.Printf("failed to write reply length: %v", err)
+			return
+		}
+		if _, err := h.stdout.Write(frame); err != nil {
+			log.Printf("failed to write reply body: %v", err)
+			return
+		}
 	}
 }
 
 // truncateStatusReply removes peers from the end until a status reply fits the
 // browser's native-messaging limit, while explicitly reporting the omission.
-func truncateStatusReply(reply Reply) ([]byte, error) {
+func truncateStatusReply(reply Reply, includePeerRoutes bool) ([][]byte, error) {
 	status := *reply.Status
-	status.Peers = append([]PeerInfo(nil), reply.Status.Peers...)
 	status.TotalPeers = len(status.Peers)
 	status.PeersTruncated = true
 	reply.Status = &status
+	var frames [][]byte
+	exitCount := 0
+	if includePeerRoutes {
+		routes := status.peerRoutes()
+		// A DNS label is at most 63 ASCII bytes and a CIDR is shorter.
+		// Even a page full of both lists fits in one native frame.
+		const pageSize = 4096
+		for {
+			names := min(pageSize, len(routes.ShortNames))
+			subnets := min(pageSize, len(routes.SubnetCIDRs))
+			page := PeerRoutePage{
+				Index:      len(frames),
+				PeerRoutes: PeerRoutes{ShortNames: routes.ShortNames[:names], SubnetCIDRs: routes.SubnetCIDRs[:subnets]},
+			}
+			frame, err := json.Marshal(Reply{Cmd: "status-routes", PeerRoutePage: &page})
+			if err != nil {
+				return nil, err
+			}
+			frames = append(frames, frame)
+			routes.ShortNames = routes.ShortNames[names:]
+			routes.SubnetCIDRs = routes.SubnetCIDRs[subnets:]
+			if len(routes.ShortNames) == 0 && len(routes.SubnetCIDRs) == 0 {
+				break
+			}
+		}
+		status.PeerRoutePages = len(frames)
+		prioritized := make([]PeerInfo, 0, len(status.Peers))
+		for _, peer := range status.Peers {
+			if peer.ExitNodeOption {
+				prioritized = append(prioritized, peer)
+			}
+		}
+		exitCount = len(prioritized)
+		for _, peer := range status.Peers {
+			if !peer.ExitNodeOption {
+				prioritized = append(prioritized, peer)
+			}
+		}
+		status.Peers = prioritized
+	}
 
 	for {
 		data, err := json.Marshal(reply)
@@ -213,7 +260,7 @@ func truncateStatusReply(reply Reply) ([]byte, error) {
 			return nil, err
 		}
 		if len(data) <= maxMessageSize || len(status.Peers) == 0 {
-			return data, nil
+			return append(frames, data), nil
 		}
 		// Remove multiple peers per pass for large tailnets, then finish one at
 		// a time near the boundary.
@@ -221,7 +268,11 @@ func truncateStatusReply(reply Reply) ([]byte, error) {
 		if remove < 1 {
 			remove = 1
 		}
-		status.Peers = status.Peers[:len(status.Peers)-remove]
+		keep := len(status.Peers) - remove
+		if len(status.Peers) > exitCount {
+			keep = max(keep, exitCount)
+		}
+		status.Peers = status.Peers[:keep]
 	}
 }
 
@@ -398,6 +449,7 @@ func (h *Host) handleInit(req Request) {
 		return
 	}
 
+	h.acceptPeerRoutePages.Store(req.AcceptPeerRoutePages)
 	// If already initialized with the same ID, reuse.
 	h.sessionMu.RLock()
 	sameSession := h.ts != nil && h.initID == req.InitID

@@ -367,6 +367,30 @@ describe("routing protection", () => {
       mode: "blocked", shortNames: ["router", "wiki"],
     });
   });
+
+  it("routes omitted peers from a complete paged snapshot and restores them after restart", async () => {
+    const routing = new RoutingProtection();
+    await routing.restore();
+    const state = connected({ peers: [], exitNode: null, prefs: { ...prefs, exitNodeID: "" } });
+    const names = Array.from({ length: 9000 }, (_, i) => `device-${i}`);
+    const cidr = "10.25.0.0/16";
+    const update = { ...status(state), peersTruncated: true, peerRoutes: {
+      shortNames: names, subnetCIDRs: [cidr, "0.0.0.0/0"],
+    } };
+    routing.confirmStatus(update, state);
+    const active = routing.decorate(state).routingPolicy!;
+    expect(active.mode).toBe("active");
+    expect(active.shortNames).toContain("device-8999");
+    expect(active.subnetCIDRs).toEqual([cidr]);
+    await flush();
+    const restored = new RoutingProtection();
+    await restored.restore();
+    const blocked = restored.decorate(offline()).routingPolicy!;
+    expect(blocked.shortNames).toEqual(active.shortNames);
+    expect(blocked.subnetCIDRs).toEqual([cidr]);
+    restored.confirmStatus({ ...update, peerRoutes: { shortNames: ["new"], subnetCIDRs: [] } }, state);
+    expect(restored.decorate(state).routingPolicy?.shortNames).toEqual(["new"]);
+  });
   it.each(["Stopped", "NeedsLogin"] as const)("releases a requested disconnect after %s is confirmed", async (backendState) => {
     const routing = new RoutingProtection();
     await routing.restore();
