@@ -30,6 +30,38 @@ function mullvadPeer(overrides: Partial<PeerInfo> = {}) {
   });
 }
 
+describe("exit node search", () => {
+  it("preserves focus and selection across state updates without stealing focus", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    try {
+      const peers = Array.from({ length: 5 }, (_, index) =>
+        mullvadPeer({ id: `exit-${index}` }),
+      );
+      const render = () => renderExitNodes(root, baseState({ peers }), () => {});
+      const search = () => root.querySelector<HTMLInputElement>(".peer-search")!;
+      render();
+      search().focus();
+      search().value = "Frankfurt";
+      search().dispatchEvent(new Event("input"));
+      search().setSelectionRange(2, 6, "backward");
+
+      render();
+      expect(document.activeElement).toBe(search());
+      expect(search().value).toBe("Frankfurt");
+      expect(search().selectionStart).toBe(2);
+      expect(search().selectionEnd).toBe(6);
+      expect(search().selectionDirection).toBe("backward");
+
+      search().blur();
+      render();
+      expect(document.activeElement).not.toBe(search());
+    } finally {
+      root.remove();
+    }
+  });
+});
+
 describe("selectRecommendedMullvadExitNode", () => {
   it("ignores non-Mullvad exit nodes", () => {
     const homeExit = makePeer({
