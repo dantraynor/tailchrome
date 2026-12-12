@@ -42,7 +42,7 @@ jobs:
       run_attempt: ${{ steps.validate-source.outputs.run_attempt }}
       source_sha: ${{ steps.validate-source.outputs.source_sha }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.release_tag }}
@@ -389,7 +389,7 @@ jobs:
       WINDOWS_SIGNTOOL_PATH: C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe
       WINDOWS_EXPECTED_SIGNER_SUBJECT: ${{ vars.WINDOWS_EXPECTED_SIGNER_SUBJECT }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate-candidate.outputs.source_sha }}
       - uses: actions/setup-dotnet@v6
@@ -512,7 +512,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.release_tag }}
       EXPECTED_MANIFEST_DIGEST: ${{ inputs.sha256sums_digest }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ needs.validate-candidate.outputs.source_sha }}
