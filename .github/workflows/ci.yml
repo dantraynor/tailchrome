@@ -97,7 +97,7 @@ jobs:
         run: node scripts/e2e/chrome-proxy-auth.mjs
       - name: Preserve failed Chrome E2E artifacts
         if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chrome-e2e-failure
           path: ${{ runner.temp }}/tailchrome-e2e/
@@ -115,7 +115,7 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:chrome
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chrome-build
           overwrite: true
@@ -137,7 +137,7 @@ jobs:
         env:
           E2E_EXTENSION_DIR: packages/extension/.output/firefox-mv3
         run: pnpm e2e:firefox --grep=cross-extension-proxy-auth
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firefox-build
           overwrite: true
@@ -161,7 +161,7 @@ jobs:
       - run: go test -race ./...
         working-directory: host
       - run: make host
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: host-binary
           overwrite: true
