@@ -45,6 +45,7 @@ jobs:
               - 'scripts/collect-windows-defender-evidence*.ps1'
               - 'scripts/verify-windows-signatures.ps1'
               - 'scripts/verify-windows-signatures.test.ps1'
+              - 'scripts/validate-windows-signing-config*.ps1'
               - 'Makefile'
               - '.github/workflows/*.yml'
             homebrew:
@@ -449,6 +450,9 @@ jobs:
               throw "Bootstrap script parse failed for $path`: $($messages -join '; ')"
             }
           }
+      - name: Test production signing configuration
+        shell: pwsh
+        run: .\scripts\validate-windows-signing-config.test.ps1
       - name: Run Windows signature verifier tests
         shell: pwsh
         run: pwsh -NoProfile -File .\scripts\verify-windows-signatures.test.ps1
