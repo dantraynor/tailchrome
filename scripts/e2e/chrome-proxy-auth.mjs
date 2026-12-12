@@ -40,7 +40,7 @@ try {
   });
   const { chromeExtensionId } = JSON.parse(readFileSync("config/extension-ids.json", "utf8"));
   const installedClient = await browser.installExtension(clientDir);
-  // Puppeteer 25 returns the extension ID; Puppeteer 26 returns an Extension.
+  // Handle Puppeteer 25's extension ID and Puppeteer 26's Extension object.
   const clientId = typeof installedClient === "string" ? installedClient : installedClient.id;
   const clientTarget = await browser.waitForTarget(target =>
     target.type() === "service_worker" && target.url() === `chrome-extension://${clientId}/worker.js`,
