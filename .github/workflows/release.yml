@@ -54,7 +54,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
@@ -71,12 +71,12 @@ jobs:
           tag_sha="$(git rev-parse "$RELEASE_TAG^{commit}")"
           test "$source_sha" = "$tag_sha"
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
           package-manager-cache: false
       - run: corepack enable
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
@@ -114,7 +114,7 @@ jobs:
           popd >/dev/null
       - name: Upload reviewed build outputs
         id: upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: build-output
           retention-days: 7
@@ -201,7 +201,7 @@ jobs:
           done
       - name: Upload final Darwin binaries
         id: upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-darwin
           retention-days: 7
@@ -218,11 +218,11 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
@@ -302,7 +302,7 @@ jobs:
           spctl --assess --type execute --verbose=2 "$user_app"
       - name: Upload final macOS installers
         id: upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-macos-package
           retention-days: 7
@@ -322,7 +322,7 @@ jobs:
       SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
       EXPECTED_ARM64_SHA256: ${{ needs.package-windows.outputs.arm64_sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.source_sha }}
       - name: Download final Windows bundle
@@ -345,7 +345,7 @@ jobs:
             -EvidencePath .\windows-arm64-smoke.json
       - name: Upload native ARM64 smoke evidence
         id: upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-arm64-smoke
           retention-days: 7
@@ -361,11 +361,11 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
@@ -410,7 +410,7 @@ jobs:
           fi
       - name: Upload final Linux packages
         id: upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-packages
           retention-days: 7
@@ -474,13 +474,13 @@ jobs:
       WINDOWS_EXPECTED_SIGNER_SUBJECT: ${{ vars.WINDOWS_EXPECTED_SIGNER_SUBJECT }}
       WINDOWS_ALLOW_UNSIGNED_RELEASE: ${{ vars.WINDOWS_ALLOW_UNSIGNED_RELEASE }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
       - name: Require Windows release signing configuration
         shell: pwsh
         run: |
@@ -618,7 +618,7 @@ jobs:
           "msi_sha256=$msiHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - name: Upload final Windows bundle
         id: upload-windows
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-windows
           retention-days: 7
@@ -695,7 +695,7 @@ jobs:
               $env:EXPECTED_MSI_SHA256 -notmatch '^[0-9a-f]{64}$') {
             throw "The Windows artifact provenance is incomplete."
           }
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -1293,7 +1293,7 @@ jobs:
       - name: Upload automated Defender evidence
         if: always()
         id: upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-defender-evidence
           retention-days: 7
@@ -1330,7 +1330,7 @@ jobs:
     outputs:
       sha256sums_digest: ${{ steps.manifest.outputs.sha256sums_digest }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
@@ -1566,7 +1566,7 @@ jobs:
         with:
           subject-path: candidate/release/*
       - name: Upload immutable release candidate
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: helper-release-candidate
           path: candidate/

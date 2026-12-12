@@ -78,6 +78,38 @@ it("shows all remaining choices when the peer count drops below the search thres
   ]);
 });
 
+describe("exit node search", () => {
+  it("preserves focus and selection across state updates without stealing focus", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    try {
+      const peers = Array.from({ length: 5 }, (_, index) =>
+        mullvadPeer({ id: `exit-${index}` }),
+      );
+      const render = () => renderExitNodes(root, baseState({ peers }), () => {});
+      const search = () => root.querySelector<HTMLInputElement>(".peer-search")!;
+      render();
+      search().focus();
+      search().value = "Frankfurt";
+      search().dispatchEvent(new Event("input"));
+      search().setSelectionRange(2, 6, "backward");
+
+      render();
+      expect(document.activeElement).toBe(search());
+      expect(search().value).toBe("Frankfurt");
+      expect(search().selectionStart).toBe(2);
+      expect(search().selectionEnd).toBe(6);
+      expect(search().selectionDirection).toBe("backward");
+
+      search().blur();
+      render();
+      expect(document.activeElement).not.toBe(search());
+    } finally {
+      root.remove();
+    }
+  });
+});
+
 describe("selectRecommendedMullvadExitNode", () => {
   it("ignores non-Mullvad exit nodes", () => {
     const homeExit = makePeer({
@@ -159,6 +191,15 @@ describe("selectRecommendedMullvadExitNode", () => {
         countryCode: "US",
       })?.id,
     ).toBe("new-york");
+  });
+
+  it("keeps the first of equally ranked nodes", () => {
+    const location = { city: "Berlin", country: "Germany", countryCode: "DE" };
+    const first = mullvadPeer({ id: "first", hostname: "de-ber-wg-001", location });
+    const second = mullvadPeer({ id: "second", hostname: "de-ber-wg-002", location });
+
+    expect(selectRecommendedMullvadExitNode([first, second], null)?.id).toBe("first");
+    expect(selectRecommendedMullvadExitNode([second, first], null)?.id).toBe("second");
   });
 
   it("returns null when no Mullvad node has a displayable location", () => {
@@ -374,5 +415,21 @@ describe("selectRecommendedMullvadExitNode", () => {
       type: "set-exit-node",
       nodeID: "new-york",
     });
+  });
+
+  it("selects the highest-priority online server from a city row", () => {
+    const root = document.createElement("div");
+    const location = { city: "Frankfurt", cityCode: "FRA", country: "Germany", countryCode: "DE" };
+    const peers = [
+      mullvadPeer({ id: "low", hostname: "de-fra-wg-001", location: { ...location, priority: 1 } }),
+      mullvadPeer({ id: "offline", hostname: "de-fra-wg-002", online: false, location: { ...location, priority: 90 } }),
+      mullvadPeer({ id: "best", hostname: "de-fra-wg-003", location: { ...location, priority: 50 } }),
+      mullvadPeer({ id: "tied", hostname: "de-fra-wg-004", location: { ...location, priority: 50 } }),
+    ];
+
+    renderExitNodes(root, baseState({ peers }), () => {});
+    root.querySelector<HTMLElement>(".mullvad-city-row")!.click();
+
+    expect(sendMessage).toHaveBeenCalledWith({ type: "set-exit-node", nodeID: "best" });
   });
 });

@@ -133,7 +133,11 @@ export class ChromeProxyManager {
       this.errorKey = this.desiredKey;
       this.appliedKey = "";
       this.syncSession();
-      if (details.fatal && details.error === "net::ERR_PROXY_CONNECTION_FAILED" && this.desiredHealth.status === "active") {
+      if (
+        details.fatal && this.desiredHealth.status === "active" &&
+        (details.error === "net::ERR_PROXY_CONNECTION_FAILED" ||
+          details.error === "net::ERR_MANDATORY_PROXY_CONFIGURATION_FAILED")
+      ) {
         this.auth.invalidateReadiness();
         this.scheduleProbeRetry();
       } else {

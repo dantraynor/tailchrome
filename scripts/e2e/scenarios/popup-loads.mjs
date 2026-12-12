@@ -21,7 +21,7 @@ export async function run({ openPopup }) {
   try {
     await waitForPopup(page);
     await expectText(page, "example.ts.net");
-    await expectText(page, "router");
+    await expectText(page, "laptop");
 
     const hasView = await page.$(".view");
     if (!hasView) {

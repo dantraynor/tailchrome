@@ -67,9 +67,6 @@ export default defineConfig({
     artifactTemplate: "{{browser}}.zip",
     sourcesTemplate: "firefox-sources.zip",
     sourcesRoot: repoRoot,
-    // WXT walks the entire sourcesRoot unless paths are explicitly excluded.
-    // Use an allowlist so the AMO source ZIP only contains extension rebuild inputs.
-    excludeSources: ["**/*"],
     includeSources: [
       "package.json",
       "pnpm-lock.yaml",

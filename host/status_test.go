@@ -21,7 +21,6 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsconst"
 	"tailscale.com/types/dnstype"
-	"tailscale.com/types/netmap"
 )
 
 func TestBuildStatusUpdateUsesAuthURLFallback(t *testing.T) {
@@ -132,20 +131,9 @@ func TestWatchIPNBusPublishesSplitDNSChanges(t *testing.T) {
 		switch r.URL.Path {
 		case "/localapi/v0/watch-ipn-bus":
 			mask, err := strconv.ParseUint(r.URL.Query().Get("mask"), 10, 64)
-			if err == nil && ipn.NotifyWatchOpt(mask) == ipn.NotifyInitialNetMap {
-				if dnsUnavailable.Load() {
-					http.Error(w, "network map unavailable", http.StatusServiceUnavailable)
-					return
-				}
-				var nm *netmap.NetworkMap
-				if config := dnsConfig.Load(); config != nil {
-					nm = &netmap.NetworkMap{DNS: *config}
-				}
-				json.NewEncoder(w).Encode(ipn.Notify{NetMap: nm})
-				return
-			}
-			if err != nil || ipn.NotifyWatchOpt(mask)&ipn.NotifyPeerChanges == 0 {
-				t.Error("watcher must subscribe to peer changes")
+			opt := ipn.NotifyWatchOpt(mask)
+			if err != nil || ipn.ValidateNotifyWatchOpt(opt) != nil || opt&(ipn.NotifyInitialStatus|ipn.NotifyPeerChanges) != ipn.NotifyInitialStatus|ipn.NotifyPeerChanges {
+				t.Errorf("watcher must request initial status and peer changes, got %v", opt)
 			}
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
@@ -160,6 +148,12 @@ func TestWatchIPNBusPublishesSplitDNSChanges(t *testing.T) {
 					w.(http.Flusher).Flush()
 				}
 			}
+		case "/localapi/v0/dns-config":
+			if dnsUnavailable.Load() {
+				http.Error(w, "DNS config unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			json.NewEncoder(w).Encode(dnsConfig.Load())
 		case "/localapi/v0/status":
 			json.NewEncoder(w).Encode(&ipnstate.Status{BackendState: "Running"})
 		default:
@@ -188,7 +182,7 @@ func TestWatchIPNBusPublishesSplitDNSChanges(t *testing.T) {
 			t.Error("IPN watcher did not stop")
 		}
 	}()
-	update := func(n ipn.Notify, want []string) {
+	update := func(n ipn.Notify, want []string, mapReady bool) {
 		t.Helper()
 		select {
 		case notifications <- n:
@@ -203,48 +197,52 @@ func TestWatchIPNBusPublishesSplitDNSChanges(t *testing.T) {
 		if reply.Status.SplitDNSDomains == nil {
 			t.Fatal("empty routes must be sent explicitly as [], not null or omitted")
 		}
+		if routes := reply.Status.DNSRoutes; (routes != nil) != mapReady || (routes != nil && !slices.Equal(*routes, want)) {
+			t.Fatalf("DNS routes = %v, want mapReady=%v and routes %q", routes, mapReady, want)
+		}
 	}
 	prefs := (&ipn.Prefs{CorpDNS: true}).View()
+	initial := &ipnstate.Status{Self: &ipnstate.PeerStatus{InNetworkMap: true}}
 	// Login can complete after an initial snapshot with no netmap.
-	update(ipn.Notify{SessionID: "initial", Prefs: &prefs, State: new(ipn.NeedsLogin)}, nil)
+	update(ipn.Notify{SessionID: "initial", InitialStatus: &ipnstate.Status{}, Prefs: &prefs, State: new(ipn.NeedsLogin)}, nil, false)
 	dnsConfig.Store(&tailcfg.DNSConfig{
 		Routes: map[string][]*dnstype.Resolver{"login.example.com": nil},
 	})
-	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"login.example.com"})
-	// Initial snapshots and Windows still supply a complete netmap.
-	update(ipn.Notify{Prefs: &prefs, NetMap: &netmap.NetworkMap{DNS: tailcfg.DNSConfig{
+	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"login.example.com"}, true)
+	// An initial status with a self node seeds the current DNS configuration.
+	dnsConfig.Store(&tailcfg.DNSConfig{
 		Routes: map[string][]*dnstype.Resolver{"internal.example.com": {{Addr: "192.168.1.53"}}},
-	}}}, []string{"internal.example.com"})
-	update(ipn.Notify{NetMap: &netmap.NetworkMap{DNS: tailcfg.DNSConfig{
+	})
+	update(ipn.Notify{SessionID: "connected", Prefs: &prefs, InitialStatus: initial}, []string{"internal.example.com"}, true)
+	dnsConfig.Store(&tailcfg.DNSConfig{
 		Routes: map[string][]*dnstype.Resolver{"new.example.com": nil},
-	}}}, []string{"new.example.com"})
-	// macOS/Linux announce DNS-only updates with SelfChange.
+	})
+	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"new.example.com"}, true)
+	// Tailscale announces DNS-only updates with SelfChange.
 	dnsConfig.Store(&tailcfg.DNSConfig{
 		Routes: map[string][]*dnstype.Resolver{"replacement.example.com": nil},
 	})
-	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"replacement.example.com"})
-	update(ipn.Notify{PeersChanged: []*tailcfg.Node{{ID: 1}}}, []string{"replacement.example.com"})
-	update(ipn.Notify{PeersRemoved: []tailcfg.NodeID{1}}, []string{"replacement.example.com"})
+	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"replacement.example.com"}, true)
+	update(ipn.Notify{PeersChanged: []*tailcfg.Node{{ID: 1}}}, []string{"replacement.example.com"}, true)
+	update(ipn.Notify{PeersRemoved: []tailcfg.NodeID{1}}, []string{"replacement.example.com"}, true)
 	disabled := (&ipn.Prefs{CorpDNS: false}).View()
-	update(ipn.Notify{Prefs: &disabled}, nil)
-	update(ipn.Notify{Prefs: &prefs}, []string{"replacement.example.com"})
+	update(ipn.Notify{Prefs: &disabled}, nil, true)
+	update(ipn.Notify{Prefs: &prefs}, []string{"replacement.example.com"}, true)
 	dnsConfig.Store(&tailcfg.DNSConfig{})
-	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, nil)
-	update(ipn.Notify{NetMap: &netmap.NetworkMap{}}, nil)
+	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, nil, true)
+	update(ipn.Notify{InitialStatus: initial}, nil, true)
+	dnsConfig.Store(&tailcfg.DNSConfig{Routes: map[string][]*dnstype.Resolver{"old-profile.example.com": nil}})
 	for _, state := range []ipn.State{ipn.NoState, ipn.NeedsLogin} {
-		update(ipn.Notify{NetMap: &netmap.NetworkMap{DNS: tailcfg.DNSConfig{
-			Routes: map[string][]*dnstype.Resolver{"old-profile.example.com": nil},
-		}}}, []string{"old-profile.example.com"})
-		update(ipn.Notify{State: &state}, nil)
+		update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"old-profile.example.com"}, true)
+		update(ipn.Notify{State: &state}, nil, false)
 	}
-	update(ipn.Notify{NetMap: &netmap.NetworkMap{DNS: tailcfg.DNSConfig{
-		Routes: map[string][]*dnstype.Resolver{"old-profile.example.com": nil},
-	}}}, []string{"old-profile.example.com"})
+	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"old-profile.example.com"}, true)
 	// A reconnect during a profile transition can start with no netmap even
 	// when the state is Starting rather than NeedsLogin.
-	update(ipn.Notify{SessionID: "reconnected", State: new(ipn.Starting)}, nil)
+	update(ipn.Notify{SessionID: "reconnected", State: new(ipn.Starting), InitialStatus: &ipnstate.Status{}}, nil, false)
 	// A failed fetch must restart the watcher so its next initial snapshot
 	// recovers the configuration without waiting for another DNS change.
+	update(ipn.Notify{SelfChange: &tailcfg.Node{}}, []string{"old-profile.example.com"}, true)
 	dnsUnavailable.Store(true)
 	select {
 	case notifications <- ipn.Notify{SelfChange: &tailcfg.Node{}}:
@@ -253,15 +251,20 @@ func TestWatchIPNBusPublishesSplitDNSChanges(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "failed to refresh network map") {
+		if err == nil || !strings.Contains(err.Error(), "read DNS config") {
 			t.Fatalf("watcher error = %v, want DNS refresh failure", err)
 		}
 	case <-ctx.Done():
 		t.Fatal("watcher did not restart after a failed DNS fetch")
 	}
+	h.stateMu.Lock()
+	defer h.stateMu.Unlock()
+	if h.lastNetMap != nil || h.lastSplitDNSDomains != nil {
+		t.Fatal("routing data from a disconnected watcher remains cached")
+	}
 }
 
-func startHealthWatcher(t *testing.T, initial ipn.Notify, cachedHealth []string) (chan<- ipn.Notify, net.Conn) {
+func startHealthWatcher(t *testing.T, initial ipn.Notify, cachedHealth []string) (chan<- ipn.Notify, net.Conn, *Host) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
@@ -326,7 +329,7 @@ func startHealthWatcher(t *testing.T, initial ipn.Notify, cachedHealth []string)
 			t.Error("IPN watcher did not stop")
 		}
 	})
-	return notifications, reader
+	return notifications, reader, h
 }
 
 func TestWatchIPNBusPublishesInitialHealth(t *testing.T) {
@@ -343,7 +346,7 @@ func TestWatchIPNBusPublishesInitialHealth(t *testing.T) {
 		{"empty snapshot clears stale warning", &health.State{}, []string{warning}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, reader := startHealthWatcher(t, ipn.Notify{State: new(ipn.Running), Health: tt.health}, tt.cached)
+			_, reader, _ := startHealthWatcher(t, ipn.Notify{State: new(ipn.Running), Health: tt.health}, tt.cached)
 			// No later health event is sent: the initial snapshot must suffice.
 			reader.SetReadDeadline(time.Now().Add(2 * time.Second))
 			reply := decodeReply(t, reader)
@@ -355,7 +358,7 @@ func TestWatchIPNBusPublishesInitialHealth(t *testing.T) {
 }
 
 func TestWatchIPNBusFiltersBuildNoticesAndPublishesHealthChanges(t *testing.T) {
-	notifications, reader := startHealthWatcher(t, ipn.Notify{}, nil)
+	notifications, reader, _ := startHealthWatcher(t, ipn.Notify{}, nil)
 
 	buildNotice := health.UnhealthyState{
 		WarnableCode: tsconst.HealthWarnableIsUsingUnstableVersion,
@@ -413,6 +416,9 @@ func TestWatchIPNBusFiltersBuildNoticesAndPublishesHealthChanges(t *testing.T) {
 			reply := decodeReply(t, reader)
 			if reply.Status == nil {
 				t.Fatalf("reply = %+v, want status update", reply)
+			}
+			if !slices.IsSorted(reply.Status.Health) {
+				t.Fatalf("health = %q, want a stable sorted order", reply.Status.Health)
 			}
 			got, want := slices.Clone(reply.Status.Health), slices.Clone(tt.want)
 			slices.Sort(got)

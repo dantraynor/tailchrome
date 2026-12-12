@@ -230,6 +230,7 @@ interface StatusUpdate {
   exitNode: ExitNodeInfo | null;
   peers: PeerInfo[];
   peersTruncated?: boolean;          // True if the 1 MiB reply cap omitted peers
+  peerRoutePages?: number;           // Complete peer routing data sent in preceding frames
   totalPeers?: number;               // Full count before truncation
   prefs: TailscalePrefs | null;
   health: string[];
@@ -243,7 +244,7 @@ If the helper advertises `supportsAuthKeyLogin`, the login view also offers "Use
 
 `set-prefs.prefs.controlURL` uses an empty string for Tailscale's default control plane and an HTTP(S) URL for a custom server. The helper validates the URL and preferences before switching to an empty local profile. The new profile clears server-scoped exit-node state and requires a fresh login. The previous account remains in Profiles, and failures attempt to restore its identity and preferences. Switching does not require remote logout. Settings for the pending login survive a helper restart.
 
-If a status payload would exceed the browser's 1 MiB native-message limit, the helper removes peers from the end until it fits and sets `peersTruncated` plus `totalPeers`. The popup displays a health warning instead of silently losing all status updates on very large tailnets.
+If a status payload would exceed the browser's 1 MiB native-message limit, the helper removes peers from the end until it fits and sets `peersTruncated` plus `totalPeers`. The popup displays a health warning with the visible device count. Extensions that send `acceptPeerRoutePages` at init receive the full set of MagicDNS short names and subnet routes in numbered `peerRoutePage` messages immediately before the truncated status. The extension applies those pages together when the status arrives.
 
 Each `PeerInfo` includes: `id`, `hostname`, `dnsName`, `tailscaleIPs[]`, `os`, `online`, `active`, `exitNode`, `exitNodeOption`, `isSubnetRouter`, `subnets[]`, `tags[]`, `rxBytes`, `txBytes`, `lastSeen`, `lastHandshake`, `keyExpiry`, `location?`, `taildropTarget`, `sshHost`, `userId`, `userName`, `userLoginName`, `userProfilePicURL`.
 
@@ -373,7 +374,7 @@ Defined in `packages/shared/src/constants.ts`:
 
 ## Native Host Internals
 
-The native host is a Go binary at `host/` using `tailscale.com/tsnet` pinned to `v1.103.0-pre.0.20260819151608-90ed0bcf4bc2`. This revision includes the UDP DNS routing fix and the security fixes from v1.102.3; see [Split DNS](split-dns.md).
+The native host is a Go binary at `host/` using `tailscale.com/tsnet`. See [host/go.mod](../host/go.mod) for the pinned version and [Split DNS](split-dns.md) for DNS routing behavior.
 
 ### Files
 
@@ -892,8 +893,8 @@ tailchrome/
 |   +-- linux/                        # nFPM DEB/RPM definition and builder
 |   +-- macos/                        # PKG builder and per-user repair app
 |   +-- windows/                      # WiX MSI and native ARM64 smoke
-+-- Casks/tailchrome.rb               # Published macOS Homebrew cask
-+-- Formula/tailchrome.rb             # Source-built macOS/Linux formula
++-- Casks/tailchrome.rb               # Frozen legacy tap cask
++-- Formula/tailchrome.rb             # Frozen legacy tap formula
 |
 +-- scripts/
 |   +-- e2e/                         # Puppeteer runner, fixtures, native-host mock, scenarios
@@ -947,9 +948,9 @@ tailchrome/
 
 ### Prerequisites
 
-- Go 1.26.6+ (per `host/go.mod`)
-- Node.js 22+
-- pnpm (via corepack)
+- Go matching the `go` directive in [host/go.mod](../host/go.mod) or newer
+- Node.js 26 for parity with CI
+- The pnpm version pinned in [package.json](../package.json) (install Corepack if needed, then run `corepack enable`)
 - Desktop Chrome or Firefox for testing
 
 ### Commands
@@ -1099,8 +1100,9 @@ Two jobs with **environment-gated approvals**:
 After a stable helper release is published, this workflow verifies the release
 tag and checksum-manifest digest, computes the tagged source-archive checksum,
 updates the cask and source formula, reruns updater and Ruby syntax checks, and
-opens a reviewable pull request. It uploads the patch as a manual fallback if
-pull-request creation is unavailable.
+opens a reviewable pull request in `dantraynor/homebrew-tailchrome`. It uploads
+the patch as a manual fallback. See [tap maintenance](../packaging/homebrew/README.md#maintaining-the-tap)
+for token setup and retries.
 
 ---
 
@@ -1418,7 +1420,7 @@ Full listing text: [STORE_LISTING.md](STORE_LISTING.md)
 ## Contributing
 
 1. Fork the repo and clone locally
-2. Install dependencies: Go 1.26.6+, Node.js 22+, pnpm (via `corepack enable`)
+2. Install the [build prerequisites](#prerequisites).
 3. `pnpm install --frozen-lockfile`
 4. Build: `pnpm build:chrome`, `pnpm build:firefox`, `make host`
 5. Load extension in browser for testing:
@@ -1443,8 +1445,8 @@ Full guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 Key dependencies in `host/go.mod`:
 
 
-| Dependency          | Version  | Purpose                                                |
-| ------------------- | -------- | ------------------------------------------------------ |
-| `tailscale.com`     | v1.103.0-pre.0.20260819151608-90ed0bcf4bc2 | tsnet, local client, IPN, socks5, proxymux, web client |
-| `golang.org/x/term` | v0.45.0  | Terminal detection for auto-install                    |
-| `golang.org/x/sys`  | v0.47.0  | System calls                                           |
+| Dependency          | Purpose                                                |
+| ------------------- | ------------------------------------------------------ |
+| `tailscale.com`     | tsnet, local client, IPN, socks5, proxymux, web client |
+| `golang.org/x/term` | Terminal detection for auto-install                    |
+| `golang.org/x/sys`  | System calls                                           |

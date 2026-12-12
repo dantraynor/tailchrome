@@ -42,6 +42,7 @@ export class ChromeProxyAuth {
   }
 
   invalidateReadiness(): void {
+    this.pendingProbe?.abort();
     this.readyPort = null;
   }
 

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"cmp"
+	"net/netip"
+	"slices"
+	"strings"
 	"time"
 
 	"tailscale.com/ipn/ipnstate"
 )
 
 // extractPeers builds a slice of PeerInfo from the ipnstate.Status peer map.
-func extractPeers(st *ipnstate.Status) []PeerInfo {
+func extractPeers(st *ipnstate.Status, stableOrder bool) []PeerInfo {
 	if st == nil {
 		return nil
 	}
@@ -16,7 +20,61 @@ func extractPeers(st *ipnstate.Status) []PeerInfo {
 	for _, ps := range st.Peer {
 		peers = append(peers, peerStatusToPeerInfo(ps, st))
 	}
+	if stableOrder {
+		slices.SortFunc(peers, func(a, b PeerInfo) int {
+			return cmp.Or(
+				strings.Compare(peerSortName(a), peerSortName(b)),
+				strings.Compare(a.DNSName, b.DNSName),
+				strings.Compare(a.ID, b.ID),
+			)
+		})
+	}
 	return peers
+}
+
+// peerSortName is the name the extension lists a peer under: the first label
+// of its MagicDNS name, or the OS hostname when it has none.
+func peerSortName(p PeerInfo) string {
+	name, _, _ := strings.Cut(p.DNSName, ".")
+	if name == "" {
+		name = p.Hostname
+	}
+	return strings.ToLower(name)
+}
+
+// peerRoutes collects the same short names and primary routes the browser
+// derives from a complete status, before any device records are omitted.
+func (s *StatusUpdate) peerRoutes() PeerRoutes {
+	routes := PeerRoutes{ShortNames: []string{}, SubnetCIDRs: []string{}}
+	suffix, validSuffix := dnsName(s.MagicDNSSuffix)
+	addName := func(raw string) {
+		name, ok := dnsName(raw)
+		short, domain, qualified := strings.Cut(name, ".")
+		if ok && validSuffix && qualified && domain == suffix {
+			if _, valid := dnsName(short); valid {
+				routes.ShortNames = append(routes.ShortNames, short)
+			}
+		}
+	}
+	if s.SelfNode != nil {
+		addName(s.SelfNode.DNSName)
+	}
+	for _, peer := range s.Peers {
+		addName(peer.DNSName)
+		if peer.IsSubnetRouter {
+			for _, cidr := range peer.Subnets {
+				prefix, err := netip.ParsePrefix(cidr)
+				if err == nil && safeProxyRoute(prefix) {
+					routes.SubnetCIDRs = append(routes.SubnetCIDRs, prefix.String())
+				}
+			}
+		}
+	}
+	slices.Sort(routes.ShortNames)
+	slices.Sort(routes.SubnetCIDRs)
+	routes.ShortNames = slices.Compact(routes.ShortNames)
+	routes.SubnetCIDRs = slices.Compact(routes.SubnetCIDRs)
+	return routes
 }
 
 // peerStatusToPeerInfo converts an ipnstate.PeerStatus into our PeerInfo type,

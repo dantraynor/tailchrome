@@ -233,7 +233,8 @@ func (h *Host) dialAllowedProxyDestination(ctx context.Context, ts *tsnet.Server
 			} else {
 				// Exit DNS is independent of accepting the tailnet DNS settings.
 				// QueryDNS has no upstream routes when CorpDNS is disabled.
-				ips, err = queryExitProxyDNS(ctx, nm, string(prefs.ExitNodeID), network, hostname, func(ctx context.Context, network, address string) (net.Conn, error) {
+				sessionCurrent := func() bool { return h.isCurrentSession(lc, generation) }
+				ips, err = queryExitProxyDNS(ctx, nm, string(prefs.ExitNodeID), network, hostname, sessionCurrent, func(ctx context.Context, network, address string) (net.Conn, error) {
 					h.sessionMu.RLock()
 					defer h.sessionMu.RUnlock()
 					if h.lc != lc || h.sessionGeneration != generation {

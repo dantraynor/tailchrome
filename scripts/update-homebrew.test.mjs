@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { parseChecksums, updateHomebrew } from "./update-homebrew.mjs";
 
 const assets = [
@@ -30,6 +32,21 @@ async function fixture(t) {
 async function definitions(directory) {
   return Promise.all(["Casks", "Formula"].map((folder) => readFile(path.join(directory, folder, "tailchrome.rb"), "utf8")));
 }
+
+test("the CLI requires and updates a separate tap checkout", async (t) => {
+  const directory = await fixture(t);
+  const manifestPath = path.join(directory, "SHA256SUMS.txt");
+  const sourcePath = path.join(directory, "source.tar.gz");
+  await writeFile(manifestPath, manifest);
+  await writeFile(sourcePath, "source");
+  const script = fileURLToPath(new URL("./update-homebrew.mjs", import.meta.url));
+  const args = [script, "v0.1.14", manifestPath, sourcePath];
+  assert.throws(() => execFileSync(process.execPath, args, { stdio: "pipe" }), /tap-directory/);
+  execFileSync(process.execPath, [...args, directory]);
+  const [cask, formula] = await definitions(directory);
+  assert.match(cask, /version "0\.1\.14"/);
+  assert.match(formula, /\/tags\/v0\.1\.14\.tar\.gz/);
+});
 
 test("pins the cask asset and source archive independently and is idempotent", async (t) => {
   const directory = await fixture(t);
