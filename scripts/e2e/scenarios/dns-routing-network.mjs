@@ -26,9 +26,10 @@ export async function run({ browser, openPopup }) {
     });
     const wait = async (expectedMode, present) => popup.waitForFunction((mode, hasRoute) => {
       const state = window.dnsTestState;
+      const health = state?.routingHealth?.status;
       return state?.routingPolicy?.mode === mode &&
         state.routingPolicy.dnsRoutes.includes("tailchrome.test") === hasRoute &&
-        (mode === "blocked" || state.routingHealth?.status === "active");
+        (mode === "blocked" ? health === "blocked" || health === "unavailable" : health === "active");
     }, { timeout: 10_000 }, expectedMode, present);
     const update = async (value) => popup.evaluate(
       (message) => chrome.runtime.sendMessage({ tailchromeE2ENative: message }), value,

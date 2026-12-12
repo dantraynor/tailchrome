@@ -1024,6 +1024,35 @@ describe("Chrome proxy authentication routing bootstrap", () => {
       return context;
     }
 
+    it("reinstalls the original policy when a bypass is reverted during activation", async () => {
+      const { manager, report } = await activate();
+      let finish!: (response: Response) => void;
+      vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      manager.apply({ ...exitState(), domainSplit: { mode: "bypass", domains: ["example.com"] } });
+      expect(currentRoute("example.com")).toBe("DIRECT");
+      manager.apply(exitState());
+      finish(new Response(null, { status: 204 }));
+      await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" }));
+      expect(currentRoute("example.com")).toBe("PROXY 127.0.0.1:1055");
+    });
+
+    it("restores blocked routes after an arm timeout and retries activation", async () => {
+      vi.useFakeTimers();
+      const { report, responses } = setup(exitState());
+      vi.mocked(fetch).mockImplementationOnce((_, options) => new Promise((_, reject) => {
+        options!.signal!.addEventListener("abort", () => reject(options!.signal!.reason));
+      }));
+      responses[0]!({ status: 204 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(currentRoute("example.com")).toBe("PROXY 127.0.0.1:1055");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "blocked" }));
+      expect(currentRoute("example.com")).toBe("HTTPS 127.0.0.1:1");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" });
+      expect(currentRoute("example.com")).toBe("PROXY 127.0.0.1:1055");
+    });
+
     it("blocks a restored PAC even when Chrome restarts at the exact installation time", async () => {
       vi.useFakeTimers();
       const { responses } = setup(exitState());

@@ -385,7 +385,14 @@ export class ChromeProxyManager {
         );
         return;
       }
-      const done = (): void => {
+      const write = (config: chrome.proxy.ProxyConfig | null, afterRollback?: () => void): void => {
+        this.appliedKey = "";
+        this.installed = config;
+        const callback = () => done(config, afterRollback);
+        if (config) chrome.proxy.settings.set({ value: config, scope: "regular" }, callback);
+        else chrome.proxy.settings.clear({ scope: "regular" }, callback);
+      };
+      const done = (config: chrome.proxy.ProxyConfig | null, afterRollback?: () => void): void => {
         if (chrome.runtime.lastError) {
           fail("The browser rejected the routing settings.");
           return;
@@ -410,9 +417,9 @@ export class ChromeProxyManager {
               return;
             }
             if (
-              value &&
+              config &&
               (effective.levelOfControl !== "controlled_by_this_extension" ||
-                !sameProxyConfig(effective.value, value))
+                !sameProxyConfig(effective.value, config))
             ) {
               fail(
                 "Browser routing is controlled by another extension or a browser policy.",
@@ -421,6 +428,10 @@ export class ChromeProxyManager {
               return;
             }
             this.checkIncognito();
+            if (afterRollback) {
+              afterRollback();
+              return;
+            }
             const installed = (): void => {
               this.authRoutingPending = false;
               this.resetProbeRetry();
@@ -447,13 +458,17 @@ export class ChromeProxyManager {
                   this.flush();
                   return;
                 }
-                this.errorKey = key;
-                if (error instanceof TypeError || (error instanceof DOMException && error.name === "AbortError")) {
-                  this.scheduleProbeRetry();
-                  fail("The proxy is unavailable — protected browsing is blocked.", "blocked");
-                  return;
-                }
-                fail("Helper authentication failed — protected browsing is blocked.");
+                const probeFailed = (): void => {
+                  this.errorKey = key;
+                  if (error instanceof TypeError || (error instanceof DOMException && error.name === "AbortError")) {
+                    this.scheduleProbeRetry();
+                    fail("The proxy is unavailable — protected browsing is blocked.", "blocked");
+                    return;
+                  }
+                  fail("Helper authentication failed — protected browsing is blocked.");
+                };
+                if (!warming && this.authPending) write(this.authPending, probeFailed);
+                else probeFailed();
               });
               return;
             }
@@ -462,9 +477,7 @@ export class ChromeProxyManager {
         };
         verify();
       };
-      this.installed = value;
-      if (value) chrome.proxy.settings.set({ value, scope: "regular" }, done);
-      else chrome.proxy.settings.clear({ scope: "regular" }, done);
+      write(value);
     });
   }
 
