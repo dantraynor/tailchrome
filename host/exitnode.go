@@ -22,6 +22,7 @@ func (h *Host) handleSetExitNode(nodeID string) {
 			ExitNodeID: tailcfg.StableNodeID(nodeID),
 		},
 		ExitNodeIDSet: true,
+		ExitNodeIPSet: true,
 	})
 	if err != nil {
 		h.sendError("set-exit-node", fmt.Sprintf("failed to set exit node: %v", err))

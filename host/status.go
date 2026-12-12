@@ -45,11 +45,23 @@ func (h *Host) watchIPNBus(ctx context.Context, lc *local.Client, generation uin
 }
 
 func (h *Host) watchIPNBusSession(ctx context.Context, lc *local.Client, generation uint64) error {
-	watcher, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyInitialPrefs|ipn.NotifyInitialNetMap|ipn.NotifyInitialHealthState|ipn.NotifyPeerChanges)
+	// NotifyPeerChanges also delivers per-field patches as full peer records.
+	watcher, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyInitialPrefs|ipn.NotifyInitialStatus|ipn.NotifyInitialHealthState|ipn.NotifyPeerChanges)
 	if err != nil {
 		return err
 	}
 	defer watcher.Close()
+	defer func() {
+		// The proxy needs a fresh baseline once this stream can no longer deliver deltas.
+		h.sessionMu.RLock()
+		defer h.sessionMu.RUnlock()
+		if h.lc == lc && h.sessionGeneration == generation {
+			h.stateMu.Lock()
+			h.lastNetMap = nil
+			h.lastSplitDNSDomains = nil
+			h.stateMu.Unlock()
+		}
+	}()
 
 	// debounce coalesces rapid IPN notifications into a single status refresh.
 	const debounceDuration = 150 * time.Millisecond
@@ -89,6 +101,7 @@ func (h *Host) watchIPNBusSession(ctx context.Context, lc *local.Client, generat
 		})
 	}
 
+	var currentMap *netmap.NetworkMap
 	for {
 		select {
 		case <-ctx.Done():
@@ -112,20 +125,19 @@ func (h *Host) watchIPNBusSession(ctx context.Context, lc *local.Client, generat
 		prefsChanged := n.Prefs != nil && n.Prefs.Valid()
 		browseURLChanged := n.BrowseToURL != nil
 		healthChanged := n.Health != nil
-		netMapChanged := n.NetMap != nil || n.SelfChange != nil
-		peersChanged := n.PeersChanged != nil || n.PeersRemoved != nil
-		changed := stateChanged || prefsChanged || browseURLChanged || netMapChanged || peersChanged || healthChanged
-		currentMap := n.NetMap
-		if currentMap == nil && (n.SelfChange != nil || peersChanged) {
-			// Runtime netmaps are only sent on Windows. Refresh a full snapshot
-			// for both DNS routing and the proxy's authoritative route policy.
+		mapChanged := n.InitialStatus != nil || n.SelfChange != nil || len(n.PeersChanged) != 0 || len(n.PeersRemoved) != 0
+		clearMap := n.SessionID != "" || (stateChanged && (*n.State == ipn.NoState || *n.State == ipn.NeedsLogin))
+		changed := stateChanged || prefsChanged || browseURLChanged || mapChanged || clearMap || healthChanged || len(n.UserProfiles) != 0
+		if clearMap {
+			currentMap = nil
+		}
+		if mapChanged {
 			mapCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			currentMap, err = currentNetworkMap(mapCtx, lc)
+			currentMap, err = updateRoutingMap(mapCtx, lc, currentMap, n)
 			cancel()
 			if err != nil {
-				// Reconnect the watcher to recover a complete initial snapshot
-				// rather than leave this configuration change unprocessed.
-				return fmt.Errorf("failed to refresh network map: %w", err)
+				// A fresh subscription rebuilds the routing snapshot after a failed read.
+				return fmt.Errorf("failed to refresh routing map: %w", err)
 			}
 		}
 		var prefs *PrefsView
@@ -172,41 +184,19 @@ func (h *Host) watchIPNBusSession(ctx context.Context, lc *local.Client, generat
 			if stateChanged || healthChanged || prefsChanged {
 				h.updateReceiveRecoveryLocked(lc, generation)
 			}
-			if netMapChanged || peersChanged {
+			if mapChanged || clearMap {
 				// Replace the domain list so removed routes disappear too.
 				h.lastNetMap = currentMap
 				h.lastSplitDNSDomains = nil
 				if currentMap != nil {
 					h.lastSplitDNSDomains = configuredSplitDNSDomains(&currentMap.DNS)
 				}
-			} else if n.SessionID != "" || (stateChanged && (*n.State == ipn.NoState || *n.State == ipn.NeedsLogin)) {
-				// An initial snapshot without a netmap replaces any old routes.
-				// Profile changes and logout also clear the backend's netmap,
-				// but a nil NetMap is omitted from the notification stream.
-				h.lastSplitDNSDomains = nil
-				h.lastNetMap = nil
 			}
 			h.stateMu.Unlock()
 			h.sessionMu.RUnlock()
 			sendDebounced()
 		}
 	}
-}
-
-// currentNetworkMap reads the authoritative snapshot that Tailscale provides
-// when a watcher subscribes. Unlike runtime NetMap notifications, this snapshot
-// is available on every platform and includes the full peer routing policy.
-func currentNetworkMap(ctx context.Context, lc *local.Client) (*netmap.NetworkMap, error) {
-	watcher, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialNetMap)
-	if err != nil {
-		return nil, err
-	}
-	defer watcher.Close()
-	n, err := watcher.Next()
-	if err != nil {
-		return nil, err
-	}
-	return n.NetMap, nil
 }
 
 func prefsViewFromIPN(p ipn.PrefsView) *PrefsView {

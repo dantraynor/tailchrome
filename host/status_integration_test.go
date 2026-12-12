@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http/httptest"
 	"net/netip"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
@@ -17,10 +19,31 @@ import (
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/dnstype"
 	"tailscale.com/types/logger"
+	"tailscale.com/types/netmap"
 )
 
-// Use the real notification bus: synthetic NetMap notifications do not cover
-// the notification formats emitted by the pinned Tailscale version.
+func requireInitialRoutingMap(t *testing.T, ctx context.Context, lc *local.Client) *netmap.NetworkMap {
+	t.Helper()
+	watcher, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialStatus|ipn.NotifyPeerChanges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Close()
+	n, err := watcher.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.InitialStatus == nil {
+		t.Fatal("missing initial status")
+	}
+	nm, err := initialRoutingMap(ctx, lc, n.InitialStatus)
+	if err != nil || nm == nil {
+		t.Fatalf("initial routing map: %v, %v", nm, err)
+	}
+	return nm
+}
+
+// Exercise the notification formats emitted by real embedded Tailscale nodes.
 func TestWatchIPNBusPublishesControlPlaneDNSChanges(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts an embedded tailnet node")
@@ -44,6 +67,11 @@ func TestWatchIPNBusPublishesControlPlaneDNSChanges(t *testing.T) {
 	}
 	control.AddFakeNode()
 	router := control.AllNodes()[0]
+	// PeerByID accepts positive IDs. testcontrol's fake IDs come from random
+	// key bytes and can be negative.
+	router.ID = 1000
+	router.Hostinfo = (&tailcfg.Hostinfo{Hostname: "test-router"}).View()
+	control.UpdateNode(router)
 	subnet := netip.MustParsePrefix("10.44.0.0/24")
 	control.SetSubnetRoutes(router.Key, []netip.Prefix{subnet})
 	control.HTTPTestServer = httptest.NewUnstartedServer(control)
@@ -168,5 +196,75 @@ func TestWatchIPNBusPublishesControlPlaneDNSChanges(t *testing.T) {
 			return
 		}
 	}
+	sendMap := func(t *testing.T, response *tailcfg.MapResponse) {
+		t.Helper()
+		if !control.AddRawMapResponse(status.Self.PublicKey, response) {
+			t.Fatal("control-plane update was not enqueued")
+		}
+	}
+	waitForPeerStatus := func(t *testing.T, match func(*StatusUpdate, *PeerInfo) bool) {
+		t.Helper()
+		if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			reply := decodeReply(t, reader)
+			if reply.Status == nil {
+				continue
+			}
+			var peer *PeerInfo
+			for i := range reply.Status.Peers {
+				if reply.Status.Peers[i].ID == string(router.StableID) {
+					peer = &reply.Status.Peers[i]
+					break
+				}
+			}
+			if match(reply.Status, peer) {
+				return
+			}
+		}
+	}
+	if !t.Run("peer-online-patch", func(t *testing.T) {
+		sendMap(t, &tailcfg.MapResponse{OnlineChange: map[tailcfg.NodeID]bool{router.ID: true}})
+		waitForPeerStatus(t, func(_ *StatusUpdate, peer *PeerInfo) bool { return peer != nil && peer.Online })
+	}) {
+		return
+	}
+	if !t.Run("peer-removal", func(t *testing.T) {
+		sendMap(t, &tailcfg.MapResponse{PeersRemoved: []tailcfg.NodeID{router.ID}})
+		waitForPeerStatus(t, func(_ *StatusUpdate, peer *PeerInfo) bool { return peer == nil })
+		h.stateMu.Lock()
+		nm := h.lastNetMap
+		h.stateMu.Unlock()
+		if nm == nil || len(nm.Peers) != 0 {
+			t.Fatal("removed peer remains in the proxy routing map")
+		}
+	}) {
+		return
+	}
+	t.Run("exit-node-selection", func(t *testing.T) {
+		// Reintroduce the peer with approved default routes.
+		router.AllowedIPs = append(router.AllowedIPs, netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0"))
+		sendMap(t, &tailcfg.MapResponse{PeersChanged: []*tailcfg.Node{router}})
+		waitForPeerStatus(t, func(_ *StatusUpdate, peer *PeerInfo) bool { return peer != nil && peer.ExitNodeOption })
+		// A legacy IP selection without a matching peer must not override a
+		// subsequent explicit browser selection or clear.
+		if _, err := lc.EditPrefs(ctx, &ipn.MaskedPrefs{
+			Prefs: ipn.Prefs{ExitNodeIP: netip.MustParseAddr("100.100.10.1")}, ExitNodeIPSet: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		commands := newHost(nil, io.Discard)
+		commands.lc = lc
+		commands.handleSetExitNode(string(router.StableID))
+		waitForPeerStatus(t, func(status *StatusUpdate, peer *PeerInfo) bool {
+			return peer != nil && peer.ExitNode && status.ExitNode != nil && status.ExitNode.ID == peer.ID &&
+				status.Prefs != nil && status.Prefs.ExitNodeID == peer.ID
+		})
+		commands.handleSetExitNode("")
+		waitForPeerStatus(t, func(status *StatusUpdate, peer *PeerInfo) bool {
+			return peer != nil && !peer.ExitNode && status.ExitNode == nil && status.Prefs != nil && status.Prefs.ExitNodeID == ""
+		})
+	})
 
 }
