@@ -169,7 +169,19 @@ exit /b 0
 $savedPath = $env:PATH
 $env:PATH = $ghFixture + [IO.Path]::PathSeparator + $env:PATH
 try {
-  $ghWarnings = (& $ProductionTestAvailableAttestation 'unused-artifact' 3>&1 | Out-String)
+  & {
+    function Invoke-GhProbe([string]$GhPath, [string[]]$Arguments) {
+      if ($Arguments[2] -eq 'fixture.exe') { $script:VerifyArguments = $Arguments -join ' ' }
+      return 0
+    }
+    & $ProductionTestAvailableAttestation 'fixture.exe' 'v1.2.3'
+  }
+  if ($script:VerifyArguments -ceq 'attestation verify fixture.exe --hostname github.com --repo dantraynor/tailchrome --signer-workflow dantraynor/tailchrome/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --deny-self-hosted-runners') {
+    Pass 'requires the hosted release workflow and selected tag'
+  } else {
+    FailTest 'requires the hosted release workflow and selected tag' $script:VerifyArguments
+  }
+  $ghWarnings = (& $ProductionTestAvailableAttestation 'unused-artifact' 'v1.2.3' 3>&1 | Out-String)
   if ($ghWarnings -like '*GitHub CLI is not authenticated*') {
     Pass 'warns instead of aborting when gh is installed but not logged in'
   } else {

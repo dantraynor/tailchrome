@@ -42,7 +42,9 @@ Both Windows files must report `Valid`, contain a timestamp certificate, and use
 Where GitHub artifact attestations are available, verify them against this repository:
 
 ```bash
-gh attestation verify <artifact> --repo dantraynor/tailchrome
+gh attestation verify <artifact> --repo dantraynor/tailchrome \
+  --signer-workflow dantraynor/tailchrome/.github/workflows/release.yml \
+  --source-ref refs/tags/<version> --deny-self-hosted-runners
 ```
 
 ## Scanner Detections and SmartScreen

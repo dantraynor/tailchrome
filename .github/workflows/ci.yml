@@ -70,6 +70,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:installer
+      - run: bash scripts/verify-release-artifacts.test.sh
       - run: pnpm test:homebrew
       - name: Lint installer shell script
         run: shellcheck scripts/install.sh scripts/install.test.sh
@@ -474,6 +475,8 @@ jobs:
             koalaman/shellcheck:v0.11.0 \
             scripts/install.sh \
             scripts/install.test.sh \
+            scripts/verify-release-artifacts.sh \
+            scripts/verify-release-artifacts.test.sh \
             scripts/test-flatpak.sh \
             packaging/linux/build-packages.sh \
             packaging/macos/build-pkg.sh \

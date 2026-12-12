@@ -28,6 +28,7 @@ not apply.
 - [ ] The selected Windows provider has produced a successful test signature through the repository workflow.
 - [ ] `WINDOWS_EXPECTED_SIGNER_SUBJECT` exactly matches the documented subject.
 - [ ] The protected `windows-defender-validation` environment requires review, prevents administrator bypass, permits only `v*` tags, and records the approved snapshot in `WINDOWS_DEFENDER_IMAGE_ID`; no repository- or organization-scoped variable uses that name.
+- [ ] Restrict the Defender runner group to this repository and `.github/workflows/release.yml` at the approved tag where runner groups are available. For repository-only runners, verify external contributor approval and the host-owned allowlist before registration; labels alone are not access controls.
 - [ ] A clean x64 Windows VM is registered only to this repository with `--ephemeral` and the run-specific `self-hosted`, `Windows`, `X64`, and `tailchrome-defender-<run-id>` labels.
 - [ ] The VM's host-owned pre-job hook permits only the approved repository, workflow, job, run ID, tag, and source SHA and verifies `TAILCHROME_DEFENDER_IMAGE_ID` against the approved snapshot; the VM has no signing credentials or internal-network access.
 - [ ] The controlled runner uses an elevated account, forwards diagnostic logs externally, passes `initialize-windows-defender.ps1 -RunDetectionSmokeTest`, and is destroyed after the job.
@@ -39,6 +40,7 @@ not apply.
 
 - [ ] The Release Candidate workflow completed successfully.
 - [ ] The workflow summary records the run ID, tag, source commit, sorted artifact hashes, and `SHA256SUMS.txt` digest.
+- [ ] Assembly verified the seven producer artifact IDs, names, run IDs, and SHA-256 digests before downloading by ID. Do not substitute a same-named upload or retry only assembly after a mismatch.
 - [ ] The candidate artifact is named `helper-release-candidate` and has 90-day retention.
 - [ ] No GitHub Release was created or modified during candidate assembly.
 - [ ] `SHA256SUMS.txt` was generated after signing, notarization, stapling, and packaging.
@@ -63,7 +65,7 @@ not apply.
   - `tailchrome-install.ps1`
   - `SHA256SUMS.txt`
 
-- [ ] Artifact attestations exist for the same final files.
+- [ ] Each final file has an attestation from `.github/workflows/release.yml` at the exact release tag on a GitHub-hosted runner. Publication requires this; bootstrap installers enforce the same policy when authenticated GitHub CLI verification is available.
 - [ ] The macOS raw helpers and repair app pass `codesign --verify --deep --strict` and Gatekeeper assessment.
 - [ ] The macOS package and extracted per-user app pass signature and stapling validation.
 - [ ] The Linux raw helpers report the intended amd64 and arm64 architectures.

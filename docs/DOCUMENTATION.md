@@ -1289,9 +1289,9 @@ helper fixture that supplies the required authenticated session.
 ### Helper artifacts
 
 `SHA256SUMS.txt` covers every final release asset after signing,
-notarization, and packaging. When GitHub CLI is available,
-`gh attestation verify <asset> --repo dantraynor/tailchrome` verifies the
-artifact's build provenance. On macOS, use `pkgutil --check-signature` for the
+notarization, and packaging. Use the [attestation check](SECURITY.md) to verify
+that the hosted release workflow produced the asset at the expected tag.
+On macOS, use `pkgutil --check-signature` for the
 package and `codesign --verify --deep --strict` plus `spctl` for the embedded
 app. On Windows, use `Get-AuthenticodeSignature` or SignTool; the release gate
 additionally verifies both raw EXEs, the byte-identical amd64 MSI-embedded EXE,

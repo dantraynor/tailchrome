@@ -280,7 +280,9 @@ actual_checksum="$(printf '%s' "$actual_checksum" | tr '[:upper:]' '[:lower:]')"
 if command -v gh >/dev/null 2>&1 &&
   gh attestation verify --help >/dev/null 2>&1 &&
   gh auth status --hostname github.com >/dev/null 2>&1; then
-  gh attestation verify "$artifact_path" --hostname github.com --repo "$REPOSITORY" >/dev/null ||
+  gh attestation verify "$artifact_path" --hostname github.com --repo "$REPOSITORY" \
+    --signer-workflow "$REPOSITORY/.github/workflows/release.yml" \
+    --source-ref "refs/tags/$version" --deny-self-hosted-runners >/dev/null ||
     die "attestation verification failed"
 else
   printf '%s\n' \

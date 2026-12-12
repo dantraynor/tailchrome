@@ -173,7 +173,7 @@ function Invoke-GhProbe([string]$GhPath, [string[]]$Arguments) {
   return $LASTEXITCODE
 }
 
-function Test-AvailableAttestation([string]$ArtifactPath) {
+function Test-AvailableAttestation([string]$ArtifactPath, [string]$ReleaseTag) {
   $gh = Get-Command gh -ErrorAction SilentlyContinue
   if (-not $gh) {
     Write-Warning 'GitHub CLI attestation verification is unavailable; the checksum and artifact share the GitHub Release trust boundary.'
@@ -187,7 +187,12 @@ function Test-AvailableAttestation([string]$ArtifactPath) {
     Write-Warning 'GitHub CLI is not authenticated; the checksum and artifact share the GitHub Release trust boundary.'
     return
   }
-  if ((Invoke-GhProbe $gh.Source @('attestation', 'verify', $ArtifactPath, '--hostname', 'github.com', '--repo', $Repository)) -ne 0) {
+  $verifyArgs = @(
+    'attestation', 'verify', $ArtifactPath, '--hostname', 'github.com', '--repo', $Repository,
+    '--signer-workflow', "$Repository/.github/workflows/release.yml",
+    '--source-ref', "refs/tags/$ReleaseTag", '--deny-self-hosted-runners'
+  )
+  if ((Invoke-GhProbe $gh.Source $verifyArgs) -ne 0) {
     Fail 'GitHub artifact attestation verification failed.'
   }
 }
@@ -352,7 +357,7 @@ $releaseBase = "$ReleaseBaseDefault/$Version"
   if ($actualHash -cne $expectedHash) {
     Fail 'SHA-256 checksum verification failed.'
   }
-  Test-AvailableAttestation $artifactPath
+  Test-AvailableAttestation $artifactPath $Version
   Test-Authenticode $artifactPath
 
   $stagePath = Join-Path $targetDirectory ('.tailchrome-stage-' + [guid]::NewGuid().ToString('N') + '.tmp')

@@ -120,9 +120,10 @@ jobs:
             exit 1
           fi
       - name: Download original candidate artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ steps.validate-source.outputs.candidate_artifact_id }}
+          artifact-ids: ${{ steps.validate-source.outputs.candidate_artifact_id || 'missing' }}
+          digest-mismatch: error
           path: candidate
           repository: ${{ github.repository }}
           run-id: ${{ inputs.candidate_run_id }}
@@ -355,13 +356,16 @@ jobs:
           test "$(jq -r .windowsMsiSha256 "$metadata")" = "$msi_hash"
       - name: Verify final artifact attestations
         env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           find candidate/release -mindepth 1 -maxdepth 1 -type f -printf '%f\n' |
             sort > "$RUNNER_TEMP/attestation-assets.txt"
           while IFS= read -r asset; do
-            gh attestation verify "candidate/release/$asset" --repo "$GITHUB_REPOSITORY"
+            gh attestation verify "candidate/release/$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/$CANDIDATE_WORKFLOW_PATH" \
+              --source-ref "refs/tags/$RELEASE_TAG" --deny-self-hosted-runners
           done < "$RUNNER_TEMP/attestation-assets.txt"
       - name: Write reviewer summary
         env:
@@ -398,9 +402,10 @@ jobs:
       - name: Install WiX
         run: dotnet tool install --global wix --version 6.0.2
       - name: Download original candidate artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id }}
+          artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id || 'missing' }}
+          digest-mismatch: error
           path: candidate
           repository: ${{ github.repository }}
           run-id: ${{ inputs.candidate_run_id }}
@@ -423,9 +428,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Download original candidate artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id }}
+          artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id || 'missing' }}
+          digest-mismatch: error
           path: candidate
           repository: ${{ github.repository }}
           run-id: ${{ inputs.candidate_run_id }}
@@ -543,9 +549,10 @@ jobs:
           test "$(jq -r .expired <<<"$artifact_json")" = "false"
           test "$(jq -r .workflow_run.id <<<"$artifact_json")" = "$CANDIDATE_RUN_ID"
       - name: Download original candidate artifact again
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id }}
+          artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id || 'missing' }}
+          digest-mismatch: error
           path: candidate
           repository: ${{ github.repository }}
           run-id: ${{ inputs.candidate_run_id }}

@@ -469,7 +469,7 @@ test_provenance_and_shasum() {
 case "$*" in
   'attestation verify --help') [ "$TEST_GH_MODE" != unavailable ] ;;
   'auth status --hostname github.com') [ "$TEST_GH_MODE" = authenticated ] ;;
-  attestation\ verify\ *) [ "$TEST_GH_MODE" != failure ] ;;
+  attestation\ verify\ *' --hostname github.com --repo dantraynor/tailchrome --signer-workflow dantraynor/tailchrome/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --deny-self-hosted-runners') exit 0 ;;
   *) exit 2 ;;
 esac
 STUB

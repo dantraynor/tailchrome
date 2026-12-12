@@ -48,6 +48,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       source_sha: ${{ steps.source.outputs.source_sha }}
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
@@ -111,7 +113,8 @@ jobs:
           diff -qr "$original_dir" "$rebuilt_dir"
           popd >/dev/null
       - name: Upload reviewed build outputs
-        uses: actions/upload-artifact@v6
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: build-output
           retention-days: 7
@@ -127,13 +130,17 @@ jobs:
             packages/extension/.output/firefox-sources.zip
 
   sign-macos:
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     needs: build
     runs-on: macos-latest
     steps:
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: build-output
+          artifact-ids: ${{ needs.build.outputs.artifact_id || 'missing' }}
+          digest-mismatch: error
       - name: Import signing certificate
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
@@ -193,7 +200,8 @@ jobs:
             codesign --verify --verbose=2 -R="notarized" --check-notarization "$bin"
           done
       - name: Upload final Darwin binaries
-        uses: actions/upload-artifact@v6
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: signed-darwin
           retention-days: 7
@@ -202,6 +210,9 @@ jobs:
             dist/tailscale-browser-ext-darwin-arm64
 
   package-macos:
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     needs: build
     runs-on: macos-latest
     env:
@@ -290,7 +301,8 @@ jobs:
           xcrun stapler validate "$user_app"
           spctl --assess --type execute --verbose=2 "$user_app"
       - name: Upload final macOS installers
-        uses: actions/upload-artifact@v6
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: signed-macos-package
           retention-days: 7
@@ -299,6 +311,9 @@ jobs:
             dist/tailchrome-helper-macos-user.zip
 
   windows-arm64-native-smoke:
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     needs: [build, package-windows]
     runs-on: windows-11-arm
     timeout-minutes: 20
@@ -311,9 +326,10 @@ jobs:
         with:
           ref: ${{ needs.build.outputs.source_sha }}
       - name: Download final Windows bundle
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: signed-windows
+          artifact-ids: ${{ needs.package-windows.outputs.artifact_id || 'missing' }}
+          digest-mismatch: error
           path: signed-windows
       - name: Execute native ARM64 helper and installer tests
         shell: pwsh
@@ -328,7 +344,8 @@ jobs:
             -SourceSha "$env:SOURCE_SHA" `
             -EvidencePath .\windows-arm64-smoke.json
       - name: Upload native ARM64 smoke evidence
-        uses: actions/upload-artifact@v6
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-arm64-smoke
           retention-days: 7
@@ -336,6 +353,9 @@ jobs:
           path: windows-arm64-smoke.json
 
   package-linux:
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     needs: build
     runs-on: ubuntu-latest
     env:
@@ -350,9 +370,10 @@ jobs:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: build-output
+          artifact-ids: ${{ needs.build.outputs.artifact_id || 'missing' }}
+          digest-mismatch: error
       - name: Install packaging inspection tools
         env:
           GOTOOLCHAIN: auto
@@ -388,7 +409,8 @@ jobs:
             exit 1
           fi
       - name: Upload final Linux packages
-        uses: actions/upload-artifact@v6
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: linux-packages
           retention-days: 7
@@ -476,9 +498,10 @@ jobs:
             }
           }
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: build-output
+          artifact-ids: ${{ needs.build.outputs.artifact_id || 'missing' }}
+          digest-mismatch: error
       - name: Install WiX
         run: dotnet tool install --global wix --version 6.0.2
       # Provider integration gate (signed mode): the selected provider must
@@ -595,7 +618,7 @@ jobs:
           "msi_sha256=$msiHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - name: Upload final Windows bundle
         id: upload-windows
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: signed-windows
           retention-days: 7
@@ -607,6 +630,9 @@ jobs:
             signed-windows/windows-signature-verification.json
 
   scan-windows-defender:
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     needs: [build, package-windows, validate-windows-defender-environment]
     runs-on:
       [self-hosted, Windows, X64, "tailchrome-defender-${{ github.run_id }}"]
@@ -689,9 +715,10 @@ jobs:
           New-Item -ItemType Directory -Path .\signed-windows | Out-Null
       - name: Download final Windows bundle
         id: download-windows
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.package-windows.outputs.artifact_id }}
+          artifact-ids: ${{ needs.package-windows.outputs.artifact_id || 'missing' }}
+          digest-mismatch: error
           path: signed-windows
       - name: Initialize Defender and scan final Windows files
         id: defender-scan
@@ -1265,6 +1292,7 @@ jobs:
           }
       - name: Upload automated Defender evidence
         if: always()
+        id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-defender-evidence
@@ -1287,6 +1315,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       id-token: write
       attestations: write
     env:
@@ -1305,40 +1334,59 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
+      - name: Verify producer IDs and SHA-256 digests before assembly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCERS: ${{ toJSON(needs) }}
+        run: bash scripts/verify-release-artifacts.sh
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: build-output
+          artifact-ids: ${{ needs.build.outputs.artifact_id || 'missing' }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
           path: build-output
       - name: Download final Darwin binaries
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: signed-darwin
+          artifact-ids: ${{ needs.sign-macos.outputs.artifact_id || 'missing' }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
           path: signed-darwin
       - name: Download final macOS package
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: signed-macos-package
+          artifact-ids: ${{ needs.package-macos.outputs.artifact_id || 'missing' }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
           path: signed-macos-package
       - name: Download final Linux packages
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: linux-packages
+          artifact-ids: ${{ needs.package-linux.outputs.artifact_id || 'missing' }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
           path: linux-packages
       - name: Download final Windows bundle
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: signed-windows
+          artifact-ids: ${{ needs.package-windows.outputs.artifact_id || 'missing' }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
           path: signed-windows
       - name: Download automated Defender evidence
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-defender-evidence
+          artifact-ids: ${{ needs.scan-windows-defender.outputs.artifact_id || 'missing' }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
           path: windows-defender-evidence
       - name: Download native ARM64 smoke evidence
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-arm64-smoke
+          artifact-ids: ${{ needs.windows-arm64-native-smoke.outputs.artifact_id || 'missing' }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
           path: windows-arm64-smoke
       - name: Collect and allowlist final assets
         run: |
@@ -1518,7 +1566,7 @@ jobs:
         with:
           subject-path: candidate/release/*
       - name: Upload immutable release candidate
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: helper-release-candidate
           path: candidate/
