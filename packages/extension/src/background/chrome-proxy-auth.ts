@@ -37,6 +37,7 @@ export class ChromeProxyAuth {
   }
 
   invalidateReadiness(): void {
+    this.probe?.abort();
     this.readyPort = null;
   }
 
@@ -61,7 +62,8 @@ export class ChromeProxyAuth {
       // Older authenticated helpers return 502 for this reserved destination.
       // Any HTTP response other than 407 means proxy authentication completed;
       // success does not depend on a tailnet service or the Tailscale web UI.
-      if (response.status === 407 || controller.signal.aborted || this.probe !== controller) {
+      controller.signal.throwIfAborted();
+      if (response.status === 407 || this.probe !== controller) {
         throw new Error("Proxy authentication failed");
       }
       this.readyPort = port;
