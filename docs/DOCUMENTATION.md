@@ -859,8 +859,8 @@ tailchrome/
 |   +-- linux/                        # nFPM DEB/RPM definition and builder
 |   +-- macos/                        # PKG builder and per-user repair app
 |   +-- windows/                      # WiX MSI and native ARM64 smoke
-+-- Casks/tailchrome.rb               # Published macOS Homebrew cask
-+-- Formula/tailchrome.rb             # Source-built macOS/Linux formula
++-- Casks/tailchrome.rb               # Frozen legacy tap cask
++-- Formula/tailchrome.rb             # Frozen legacy tap formula
 |
 +-- scripts/
 |   +-- e2e/                         # Puppeteer runner, fixtures, native-host mock, scenarios
@@ -1066,8 +1066,9 @@ Two jobs with **environment-gated approvals**:
 After a stable helper release is published, this workflow verifies the release
 tag and checksum-manifest digest, computes the tagged source-archive checksum,
 updates the cask and source formula, reruns updater and Ruby syntax checks, and
-opens a reviewable pull request. It uploads the patch as a manual fallback if
-pull-request creation is unavailable.
+opens a reviewable pull request in `dantraynor/homebrew-tailchrome`. It uploads
+the patch as a manual fallback. See [tap maintenance](../packaging/homebrew/README.md#maintaining-the-tap)
+for token setup and retries.
 
 ---
 

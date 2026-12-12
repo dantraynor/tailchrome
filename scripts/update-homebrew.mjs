@@ -3,9 +3,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
 const releasePattern = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const caskAsset = "tailchrome-helper-macos.pkg";
 
@@ -50,7 +49,7 @@ function updateVersion(contents, tag) {
 
 // The cask uses the final release manifest; the formula pins the tag's source
 // archive separately. Compute both updates before writing either definition.
-export async function updateHomebrew(tag, manifest, sourceSha256, directory = root) {
+export async function updateHomebrew(tag, manifest, sourceSha256, directory) {
   if (!releasePattern.test(tag) || tag.trim() !== tag) {
     throw new Error("Expected an explicit stable release tag such as v0.1.13");
   }
@@ -84,12 +83,12 @@ export async function updateHomebrew(tag, manifest, sourceSha256, directory = ro
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    const [tag, manifestPath, sourcePath, ...extra] = process.argv.slice(2);
-    if (!tag || !manifestPath || !sourcePath || extra.length) {
-      throw new Error("Usage: node scripts/update-homebrew.mjs <vX.Y.Z> <SHA256SUMS.txt> <source.tar.gz>");
+    const [tag, manifestPath, sourcePath, directory, ...extra] = process.argv.slice(2);
+    if (!tag || !manifestPath || !sourcePath || !directory || extra.length) {
+      throw new Error("Usage: node scripts/update-homebrew.mjs <vX.Y.Z> <SHA256SUMS.txt> <source.tar.gz> <tap-directory>");
     }
     const sourceSha256 = createHash("sha256").update(await readFile(sourcePath)).digest("hex");
-    await updateHomebrew(tag, await readFile(manifestPath, "utf8"), sourceSha256);
+    await updateHomebrew(tag, await readFile(manifestPath, "utf8"), sourceSha256, directory);
     console.log(`Updated the Homebrew cask and formula to ${tag}`);
   } catch (error) {
     console.error(error.message);

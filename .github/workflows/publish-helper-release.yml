@@ -638,9 +638,10 @@ jobs:
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     uses: ./.github/workflows/update-homebrew.yml
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     with:
       release_tag: ${{ inputs.release_tag }}
       sha256sums_digest: ${{ inputs.sha256sums_digest }}
