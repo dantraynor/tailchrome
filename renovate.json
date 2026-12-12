@@ -18,6 +18,32 @@
       "groupName": null
     },
     {
+      "description": "A 0.x minor bump (e.g. wxt 0.20 -> 0.21) is breaking; review it individually instead of in the weekly group.",
+      "matchManagers": ["npm"],
+      "matchCurrentVersion": "/^[~^]?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "dependencyDashboardApproval": true,
+      "groupName": null
+    },
+    {
+      "description": "pnpm overrides are security floors scoped to one major (e.g. cross-spawn@7). Never force a new major onto transitive consumers.",
+      "matchDepTypes": ["pnpm-workspace.overrides", "pnpm.overrides"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Likewise, never force a breaking 0.x minor of an override onto transitive consumers.",
+      "matchDepTypes": ["pnpm-workspace.overrides", "pnpm.overrides"],
+      "matchCurrentVersion": "/^[~^]?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "enabled": false
+    },
+    {
+      "description": "The .NET SDK only hosts the WiX tool; stay on LTS (even-numbered) releases.",
+      "matchDepNames": ["dotnet-sdk"],
+      "allowedVersions": "/^\\d*[02468]\\./"
+    },
+    {
       "description": "Review the Tailscale pin and version-specific pnpm patches individually.",
       "matchPackageNames": ["tailscale.com", "addons-linter", "@devicefarmer/adbkit"],
       "dependencyDashboardApproval": true,
