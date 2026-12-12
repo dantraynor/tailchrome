@@ -120,7 +120,7 @@ jobs:
             exit 1
           fi
       - name: Download original candidate artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ steps.validate-source.outputs.candidate_artifact_id }}
           path: candidate
@@ -398,7 +398,7 @@ jobs:
       - name: Install WiX
         run: dotnet tool install --global wix --version 6.0.2
       - name: Download original candidate artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id }}
           path: candidate
@@ -423,7 +423,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Download original candidate artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id }}
           path: candidate
@@ -543,7 +543,7 @@ jobs:
           test "$(jq -r .expired <<<"$artifact_json")" = "false"
           test "$(jq -r .workflow_run.id <<<"$artifact_json")" = "$CANDIDATE_RUN_ID"
       - name: Download original candidate artifact again
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.validate-candidate.outputs.candidate_artifact_id }}
           path: candidate

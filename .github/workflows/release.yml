@@ -131,7 +131,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: build-output
       - name: Import signing certificate
@@ -311,7 +311,7 @@ jobs:
         with:
           ref: ${{ needs.build.outputs.source_sha }}
       - name: Download final Windows bundle
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: signed-windows
           path: signed-windows
@@ -350,7 +350,7 @@ jobs:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: build-output
       - name: Install packaging inspection tools
@@ -476,7 +476,7 @@ jobs:
             }
           }
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: build-output
       - name: Install WiX
@@ -689,7 +689,7 @@ jobs:
           New-Item -ItemType Directory -Path .\signed-windows | Out-Null
       - name: Download final Windows bundle
         id: download-windows
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.package-windows.outputs.artifact_id }}
           path: signed-windows
@@ -1306,37 +1306,37 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
       - name: Download reviewed build outputs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: build-output
           path: build-output
       - name: Download final Darwin binaries
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: signed-darwin
           path: signed-darwin
       - name: Download final macOS package
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: signed-macos-package
           path: signed-macos-package
       - name: Download final Linux packages
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: linux-packages
           path: linux-packages
       - name: Download final Windows bundle
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: signed-windows
           path: signed-windows
       - name: Download automated Defender evidence
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: windows-defender-evidence
           path: windows-defender-evidence
       - name: Download native ARM64 smoke evidence
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: windows-arm64-smoke
           path: windows-arm64-smoke
