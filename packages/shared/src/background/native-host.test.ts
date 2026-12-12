@@ -85,6 +85,7 @@ describe("NativeHostConnection", () => {
       expect(connectNativeSpy).toHaveBeenCalledWith("com.tailscale.test");
       expect(mockPort.port.postMessage).toHaveBeenCalledWith({
         cmd: "init",
+        acceptPeerRoutePages: true,
         initID: "test-profile-id",
       });
     });
@@ -233,6 +234,7 @@ describe("NativeHostConnection", () => {
       expect(getWantRunning).toHaveBeenCalled();
       expect(mockPort.port.postMessage).toHaveBeenCalledWith({
         cmd: "init",
+        acceptPeerRoutePages: true,
         initID: "test-profile-id",
         wantRunning: false,
       });
@@ -251,6 +253,7 @@ describe("NativeHostConnection", () => {
 
       expect(mockPort.port.postMessage).toHaveBeenCalledWith({
         cmd: "init",
+        acceptPeerRoutePages: true,
         initID: "test-profile-id",
         wantRunning: true,
       });
@@ -285,7 +288,7 @@ describe("NativeHostConnection", () => {
       const initCall = mockPort.port.postMessage.mock.calls.find(
         (call) => (call[0] as { cmd: string }).cmd === "init",
       );
-      expect(initCall![0]).toEqual({ cmd: "init", initID: "test-profile-id" });
+      expect(initCall![0]).toEqual({ cmd: "init", initID: "test-profile-id", acceptPeerRoutePages: true });
       expect(initCall![0]).not.toHaveProperty("wantRunning");
     });
 
@@ -302,6 +305,7 @@ describe("NativeHostConnection", () => {
 
       expect(mockPort.port.postMessage).toHaveBeenCalledWith({
         cmd: "init",
+        acceptPeerRoutePages: true,
         initID: "test-profile-id",
       });
       const initCall = mockPort.port.postMessage.mock.calls.find(
@@ -323,6 +327,7 @@ describe("NativeHostConnection", () => {
 
       expect(mockPort.port.postMessage).toHaveBeenCalledWith({
         cmd: "init",
+        acceptPeerRoutePages: true,
         initID: "test-profile-id",
       });
       expect(onStateChange).toHaveBeenCalledWith({
@@ -367,12 +372,44 @@ describe("NativeHostConnection", () => {
       expect(onMessage).toHaveBeenCalledWith(statusMsg);
     });
 
+    it("publishes route pages only with their complete status on the same port", async () => {
+      const conn = new NativeHostConnection("com.tailscale.test", onMessage, onStateChange);
+      await conn.connect();
+      const first = mockPort;
+      const page = (name: string) => ({ peerRoutePage: { index: 0, shortNames: [name], subnetCIDRs: [] } });
+      first.messageListeners[0]!(page("old"));
+      mockPort = createMockPort();
+      connectNativeSpy.mockReturnValue(mockPort.port);
+      await conn.connect();
+
+      const receive = mockPort.messageListeners[0]!;
+      const status = { ...makeValidStatus(), peersTruncated: true, peerRoutePages: 2 };
+      receive(page("incomplete"));
+      first.messageListeners[0]!(page("stale"));
+      receive({ status });
+      expect(onMessage).not.toHaveBeenCalled();
+      expect(onStateChange).toHaveBeenCalledWith(expect.objectContaining({
+        diagnosticCode: "native-peer-route-pages-incomplete",
+      }));
+
+      receive(page("abandoned"));
+      receive(page("one"));
+      receive({ peerRoutePage: { index: 1, shortNames: ["two"], subnetCIDRs: ["10.25.0.0/16"] } });
+      expect(onMessage).not.toHaveBeenCalled();
+      receive({ status });
+      expect(onMessage).toHaveBeenCalledExactlyOnceWith({ status: {
+        ...status,
+        peerRoutes: { shortNames: ["one", "two"], subnetCIDRs: ["10.25.0.0/16"] },
+      } });
+    });
+
     it.each([
       undefined,
       null,
       {},
       { unknown: true },
       { init: "bad" },
+      { peerRoutePage: { index: 0, shortNames: [], subnetCIDRs: [42] } },
       {
         status: {
           ...makeValidStatus(),

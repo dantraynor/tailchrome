@@ -157,6 +157,8 @@ func (h *Host) watchIPNBusSession(ctx context.Context, lc *local.Client, generat
 				}
 				health = append(health, w.Text)
 			}
+			// Warnings is a map; keep the list stable between notifications.
+			slices.Sort(health)
 		}
 
 		if changed {
@@ -313,7 +315,9 @@ func (h *Host) buildStatusUpdate(st *ipnstate.Status) *StatusUpdate {
 	}
 
 	// Build peer list and find the active exit node.
-	peers := extractPeers(st)
+	// Older extensions learn routes from successive partial peer lists. Preserve
+	// their map order so truncation does not permanently hide the same routes.
+	peers := extractPeers(st, h.acceptPeerRoutePages.Load())
 	update.Peers = peers
 
 	// Find the current exit node.

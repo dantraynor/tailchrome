@@ -905,7 +905,7 @@ export function initBackground(
       } else {
         // In-progress: use persistent toast so it stays visible
         sendToastToPopup(
-          `Sending "${msg.fileSendProgress.name}": ${msg.fileSendProgress.percent}%`,
+          `Sending "${msg.fileSendProgress.name}": ${Math.round(msg.fileSendProgress.percent)}%`,
           "info",
           true,
         );

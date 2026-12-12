@@ -1,4 +1,4 @@
-import type { RoutingPolicy, StatusUpdate, TailscaleState } from "../types";
+import type { PeerRoutes, RoutingPolicy, StatusUpdate, TailscaleState } from "../types";
 import { normalizeDomainSplit } from "./domain-split";
 import {
   collectSubnetCIDRs,
@@ -69,7 +69,8 @@ function snapshot(value: unknown): Snapshot | null {
   ] as const) {
     if (
       !Array.isArray(raw[key]) ||
-      (raw[key] as unknown[]).length > 8192 ||
+      // Peer routing lists can span multiple native messages in a large tailnet.
+      (key === "dnsRoutes" && raw[key].length > 8192) ||
       clean.length !== new Set(raw[key] as unknown[]).size
     )
       return null;
@@ -117,7 +118,7 @@ function emptyPolicy(): RoutingPolicy {
     domainSplit: { mode: "bypass", domains: [] },
   };
 }
-export function policyFromState(state: TailscaleState): RoutingPolicy {
+export function policyFromState(state: TailscaleState, peerRoutes?: PeerRoutes): RoutingPolicy {
   if (state.routingPolicy) return state.routingPolicy;
   const selectedExitNodeID =
     state.pendingExitNodeID ||
@@ -135,10 +136,12 @@ export function policyFromState(state: TailscaleState): RoutingPolicy {
     proxyPort: state.proxyPort,
     selectedExitNodeID,
     magicDNSSuffix: sanitizeMagicDNSSuffix(state.magicDNSSuffix),
-    subnetCIDRs: collectSubnetCIDRs(state.peers ?? []).filter(
+    subnetCIDRs: (peerRoutes?.subnetCIDRs ?? collectSubnetCIDRs(state.peers ?? [])).filter(
       isSupportedSubnetCIDR,
     ),
-    shortNames: collectShortNames(state),
+    shortNames: peerRoutes && sanitizeDNSName(state.magicDNSSuffix)
+      ? sanitizeDNSRoutes(peerRoutes.shortNames).filter(name => !name.includes("."))
+      : collectShortNames(state),
     dnsRoutes: sanitizeDNSRoutes(
       state.dnsRoutes ?? sanitizeSplitDNSDomains(state.splitDNSDomains),
     ),
@@ -309,7 +312,7 @@ export class RoutingProtection {
       ...status,
       routingPolicy: undefined,
       pendingExitNodeID: null,
-    });
+    }, status.peerRoutes);
     this.active = {
       scope,
       selectedExitNodeID: selected,
@@ -319,7 +322,7 @@ export class RoutingProtection {
       ],
       shortNames:
         Array.isArray(status.peers) &&
-        !status.peersTruncated &&
+        (!status.peersTruncated || status.peerRoutes !== undefined) &&
         sanitizeDNSName(status.magicDNSSuffix)
           ? policy.shortNames
           : [...new Set([...(prior?.shortNames ?? []), ...policy.shortNames])],
@@ -336,7 +339,7 @@ export class RoutingProtection {
   }
 
   decorate(state: TailscaleState): TailscaleState {
-    let policy = policyFromState(state);
+    let policy: RoutingPolicy;
     if (!this.ready || this.uncertain || this.transitioning) {
       policy = { ...emptyPolicy(), mode: "blocked", blockAll: true };
     } else if (this.released) {
@@ -374,6 +377,9 @@ export class RoutingProtection {
       policy = { ...emptyPolicy(), mode: "blocked", blockAll: true };
     } else if (!shouldProxyState(state)) {
       policy = emptyPolicy();
+    } else {
+      // Walks every peer, so derive it only when nothing above applies.
+      policy = policyFromState(state);
     }
     return {
       ...state,

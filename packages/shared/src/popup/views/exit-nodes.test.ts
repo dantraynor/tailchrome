@@ -145,6 +145,15 @@ describe("selectRecommendedMullvadExitNode", () => {
     ).toBe("new-york");
   });
 
+  it("keeps the first of equally ranked nodes", () => {
+    const location = { city: "Berlin", country: "Germany", countryCode: "DE" };
+    const first = mullvadPeer({ id: "first", hostname: "de-ber-wg-001", location });
+    const second = mullvadPeer({ id: "second", hostname: "de-ber-wg-002", location });
+
+    expect(selectRecommendedMullvadExitNode([first, second], null)?.id).toBe("first");
+    expect(selectRecommendedMullvadExitNode([second, first], null)?.id).toBe("second");
+  });
+
   it("returns null when no Mullvad node has a displayable location", () => {
     const coordinatesOnly = mullvadPeer({
       location: { latitude: 50.1, longitude: 8.6 },
@@ -331,5 +340,21 @@ describe("selectRecommendedMullvadExitNode", () => {
       type: "set-exit-node",
       nodeID: "new-york",
     });
+  });
+
+  it("selects the highest-priority online server from a city row", () => {
+    const root = document.createElement("div");
+    const location = { city: "Frankfurt", cityCode: "FRA", country: "Germany", countryCode: "DE" };
+    const peers = [
+      mullvadPeer({ id: "low", hostname: "de-fra-wg-001", location: { ...location, priority: 1 } }),
+      mullvadPeer({ id: "offline", hostname: "de-fra-wg-002", online: false, location: { ...location, priority: 90 } }),
+      mullvadPeer({ id: "best", hostname: "de-fra-wg-003", location: { ...location, priority: 50 } }),
+      mullvadPeer({ id: "tied", hostname: "de-fra-wg-004", location: { ...location, priority: 50 } }),
+    ];
+
+    renderExitNodes(root, baseState({ peers }), () => {});
+    root.querySelector<HTMLElement>(".mullvad-city-row")!.click();
+
+    expect(sendMessage).toHaveBeenCalledWith({ type: "set-exit-node", nodeID: "best" });
   });
 });

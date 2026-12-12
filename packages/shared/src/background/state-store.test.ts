@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { StateStore } from "./state-store";
 import type { StatusUpdate } from "../types";
+import { makePeer } from "../__test__/fixtures";
 
 const unstableBuildNotice =
   "This is an unstable version of Tailscale meant for testing and development purposes. Please report any issues to Tailscale.";
@@ -333,6 +334,42 @@ describe("StateStore", () => {
       expect(peer.tailscaleIPs).toEqual([]);
       expect(peer.subnets).toEqual([]);
       expect(peer.tags).toEqual([]);
+    });
+
+    it("lists peers by machine name whatever order the helper sends", () => {
+      const peers = [
+        makePeer({ id: "n4", hostname: "Zulu", dnsName: "zulu.example.ts.net." }),
+        makePeer({ id: "n7", hostname: "alpha", dnsName: "alpha-2.example.ts.net." }),
+        makePeer({ id: "n3", hostname: "Mike", dnsName: "" }),
+        makePeer({ id: "n6", hostname: "twin", dnsName: "twin.example.ts.net." }),
+        makePeer({ id: "n1", hostname: "alpha", dnsName: "alpha.example.ts.net." }),
+        makePeer({ id: "n5", hostname: "twin", dnsName: "twin.example.ts.net." }),
+        makePeer({ id: "n2", hostname: "bravo", dnsName: "Bravo.example.ts.net." }),
+      ];
+      const status: StatusUpdate = {
+        backendState: "Running",
+        running: true,
+        tailnet: "t",
+        magicDNSSuffix: "example.ts.net",
+        selfNode: null,
+        needsLogin: false,
+        browseToURL: "",
+        exitNode: null,
+        peers,
+        prefs: null,
+        health: [],
+        error: null,
+      };
+      const want = ["n1", "n7", "n2", "n3", "n5", "n6", "n4"];
+
+      // Older helpers send a different order on every status update.
+      for (const order of [peers, [...peers].reverse()]) {
+        const store = new StateStore();
+        store.applyStatusUpdate({ ...status, peers: order });
+        expect(store.getState().peers.map((peer) => peer.id)).toEqual(want);
+      }
+      // The helper's reply is not reordered in place.
+      expect(peers[0]!.id).toBe("n4");
     });
 
     it("handles null peers array from native host", () => {

@@ -417,6 +417,9 @@ func TestWatchIPNBusFiltersBuildNoticesAndPublishesHealthChanges(t *testing.T) {
 			if reply.Status == nil {
 				t.Fatalf("reply = %+v, want status update", reply)
 			}
+			if !slices.IsSorted(reply.Status.Health) {
+				t.Fatalf("health = %q, want a stable sorted order", reply.Status.Health)
+			}
 			got, want := slices.Clone(reply.Status.Health), slices.Clone(tt.want)
 			slices.Sort(got)
 			slices.Sort(want)

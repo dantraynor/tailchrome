@@ -100,13 +100,18 @@ export interface AuthKeyEdit {
   selEnd: number | null;
 }
 
-/** Captures an in-progress key so a status re-render does not discard it. */
+/**
+ * Captures an in-progress key, or a focused field still waiting for a paste,
+ * so a status re-render does not discard it.
+ */
 export function readAuthKeyEdit(root: ParentNode): AuthKeyEdit | null {
   const input = root.querySelector<HTMLInputElement>(INPUT_SELECTOR);
-  if (!input || input.value === "") return null;
+  if (!input) return null;
+  const focused = document.activeElement === input;
+  if (input.value === "" && !focused) return null;
   return {
     value: input.value,
-    focused: document.activeElement === input,
+    focused,
     selStart: input.selectionStart,
     selEnd: input.selectionEnd,
   };

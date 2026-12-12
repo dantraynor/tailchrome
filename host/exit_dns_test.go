@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -22,6 +24,8 @@ func exitDNSMap() *netmap.NetworkMap {
 	peer := (&tailcfg.Node{StableID: "exit", Cap: 26, Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.0.2/32")}, Hostinfo: (&tailcfg.Hostinfo{Services: []tailcfg.Service{{Proto: tailcfg.PeerAPI4, Port: 1234}}}).View()}).View()
 	return &netmap.NetworkMap{SelfNode: self, Peers: []tailcfg.NodeView{peer}}
 }
+
+func unchangedDNSSession() bool { return true }
 
 func exitDNSResponse(t *testing.T, packet []byte) []byte {
 	t.Helper()
@@ -81,7 +85,7 @@ func TestExitDNSPinsSelectedPeerEndpoint(t *testing.T) {
 				var d net.Dialer
 				return d.DialContext(ctx, network, server.Listener.Addr().String())
 			}
-			addresses, err := queryExitProxyDNS(context.Background(), exitDNSMap(), "exit", "tcp", "www.example.test", dial)
+			addresses, err := queryExitProxyDNS(context.Background(), exitDNSMap(), "exit", "tcp", "www.example.test", unchangedDNSSession, dial)
 			if mode == "success" {
 				if err != nil || !reflect.DeepEqual(addresses, []netip.Addr{netip.MustParseAddr("8.8.8.8")}) || count != 2 {
 					t.Fatalf("addresses %v, error %v, requests %d", addresses, err, count)
@@ -93,9 +97,63 @@ func TestExitDNSPinsSelectedPeerEndpoint(t *testing.T) {
 	}
 }
 
+func TestExitDNSQueriesShareOneConnection(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		packet, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(exitDNSResponse(t, packet))
+	}))
+	defer server.Close()
+	dials := 0
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials++
+		var d net.Dialer
+		return d.DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	addresses, err := queryExitProxyDNS(context.Background(), exitDNSMap(), "exit", "tcp", "www.example.test", unchangedDNSSession, dial)
+	if err != nil || len(addresses) != 1 {
+		t.Fatalf("addresses %v, error %v", addresses, err)
+	}
+	// Each dial is a TCP handshake through the tunnel to the exit node.
+	if requests != 2 || dials != 1 {
+		t.Fatalf("%d requests over %d connections, want 2 over 1", requests, dials)
+	}
+}
+
+func TestExitDNSStopsBetweenQueriesWhenSessionChanges(t *testing.T) {
+	var changed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		packet, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if changed.Swap(true) {
+			t.Error("received a second DNS query after the session changed")
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(exitDNSResponse(t, packet))
+	}))
+	defer server.Close()
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	addresses, err := queryExitProxyDNS(t.Context(), exitDNSMap(), "exit", "tcp", "www.example.test", func() bool { return !changed.Load() }, dial)
+	if !changed.Load() || !errors.Is(err, errProxyDestinationDenied) || len(addresses) != 0 {
+		t.Fatalf("session changed = %v, addresses = %v, error = %v", changed.Load(), addresses, err)
+	}
+}
+
 func TestExitDNSDoesNotFallBackWhenSelectedPeerUnavailable(t *testing.T) {
 	for _, id := range []string{"", "missing"} {
-		_, err := queryExitProxyDNS(context.Background(), exitDNSMap(), id, "tcp", "www.example.test", func(context.Context, string, string) (net.Conn, error) { t.Fatal("unexpected dial"); return nil, nil })
+		_, err := queryExitProxyDNS(context.Background(), exitDNSMap(), id, "tcp", "www.example.test", unchangedDNSSession, func(context.Context, string, string) (net.Conn, error) { t.Fatal("unexpected dial"); return nil, nil })
 		if err == nil {
 			t.Fatal("missing exit accepted")
 		}
@@ -142,13 +200,13 @@ func TestWireGuardExitDNSUsesOnlyAdvertisedLiteralResolver(t *testing.T) {
 		}()
 		return client, nil
 	}
-	addresses, err := queryExitProxyDNS(context.Background(), nm, "exit", "tcp4", "www.example.test", dial)
+	addresses, err := queryExitProxyDNS(context.Background(), nm, "exit", "tcp4", "www.example.test", unchangedDNSSession, dial)
 	if err != nil || !reflect.DeepEqual(addresses, []netip.Addr{netip.MustParseAddr("8.8.8.8")}) {
 		t.Fatalf("addresses %v, err %v", addresses, err)
 	}
 	peer.ExitNodeDNSResolvers = []*dnstype.Resolver{{Addr: "127.0.0.1"}}
 	nm.Peers[0] = peer.View()
-	_, err = queryExitProxyDNS(context.Background(), nm, "exit", "tcp4", "www.example.test", func(context.Context, string, string) (net.Conn, error) {
+	_, err = queryExitProxyDNS(context.Background(), nm, "exit", "tcp4", "www.example.test", unchangedDNSSession, func(context.Context, string, string) (net.Conn, error) {
 		t.Fatal("unsafe resolver dialed")
 		return nil, nil
 	})

@@ -11,7 +11,7 @@ export type BackendState =
 // === Native Messaging Protocol ===
 
 export type NativeRequest =
-  | { cmd: "init"; initID: string; wantRunning?: boolean }
+  | { cmd: "init"; initID: string; wantRunning?: boolean; acceptPeerRoutePages?: boolean }
   | { cmd: "login" }
   | { cmd: "login-auth-key"; authKey: string }
   | { cmd: "up" }
@@ -60,6 +60,7 @@ export interface NativeReply {
   init?: { error?: string };
   pong?: Record<string, never>;
   status?: StatusUpdate;
+  peerRoutePage?: PeerRoutes & { index: number };
   profiles?: ProfilesResult;
   exitNodeSuggestion?: ExitNodeSuggestion;
   fileSendProgress?: FileSendProgress;
@@ -68,6 +69,8 @@ export interface NativeReply {
 }
 
 // === Status from native host ===
+
+export type PeerRoutes = Pick<RoutingPolicy, "shortNames" | "subnetCIDRs">;
 
 export interface StatusUpdate {
   backendState: BackendState;
@@ -86,6 +89,10 @@ export interface StatusUpdate {
   peers: PeerInfo[];
   /** True when the native-message size limit required omitting some peers. */
   peersTruncated?: boolean;
+  /** Number of routing pages immediately preceding this truncated status on the port. */
+  peerRoutePages?: number;
+  /** Complete peer routing data assembled by the native connection. */
+  peerRoutes?: PeerRoutes;
   /** Full peer count before truncation. */
   totalPeers?: number;
   prefs: TailscalePrefs | null;

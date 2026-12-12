@@ -244,6 +244,7 @@ describe("initBackground", () => {
     // NativeHostConnection includes it in the init message.
     expect(nativePort.postMessage).toHaveBeenCalledWith({
       cmd: "init",
+      acceptPeerRoutePages: true,
       initID: "test-id",
       wantRunning: false,
     });
@@ -612,6 +613,33 @@ describe("initBackground", () => {
         expect.objectContaining({ error: "no suggestion available" })
       );
       warnSpy.mockRestore();
+    });
+
+    it("reports file transfer progress as a whole percentage", async () => {
+      await setupBackground();
+
+      const popupPort = createPopupPort();
+      connectListeners[0]!(popupPort);
+      popupPort.postMessage.mockClear();
+
+      // One of three chunks received: the helper reports 1/3 of the first half.
+      sendNativeMessage({
+        fileSendProgress: {
+          targetNodeID: "node-1",
+          name: "notes.txt",
+          percent: (1 / 3) * 50,
+          done: false,
+          error: null,
+        },
+      });
+
+      expect(popupPort.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "toast",
+          message: 'Sending "notes.txt": 17%',
+          persistent: true,
+        }),
+      );
     });
   });
 
@@ -3751,6 +3779,7 @@ describe("initBackground", () => {
 
       expect(nativePort.postMessage).toHaveBeenCalledWith({
         cmd: "init",
+        acceptPeerRoutePages: true,
         initID: "test-id",
         wantRunning: true,
       });
@@ -3785,6 +3814,7 @@ describe("initBackground", () => {
 
         expect(nativePort.postMessage).toHaveBeenCalledWith({
           cmd: "init",
+          acceptPeerRoutePages: true,
           initID: "test-id",
           wantRunning: true,
         });
@@ -3804,6 +3834,7 @@ describe("initBackground", () => {
         await vi.advanceTimersByTimeAsync(250);
         expect(nativePort.postMessage).toHaveBeenCalledWith({
           cmd: "init",
+          acceptPeerRoutePages: true,
           initID: "test-id",
           wantRunning: true,
         });
@@ -3831,6 +3862,7 @@ describe("initBackground", () => {
         await vi.advanceTimersByTimeAsync(250);
         expect(nativePort.postMessage).toHaveBeenCalledWith({
           cmd: "init",
+          acceptPeerRoutePages: true,
           initID: "test-id",
           wantRunning: false,
         });
@@ -3887,6 +3919,7 @@ describe("initBackground", () => {
 
         expect(nativePort.postMessage).toHaveBeenCalledWith({
           cmd: "init",
+          acceptPeerRoutePages: true,
           initID: "test-id",
           wantRunning: false,
         });
@@ -3908,6 +3941,7 @@ describe("initBackground", () => {
 
         expect(nativePort.postMessage).toHaveBeenCalledWith({
           cmd: "init",
+          acceptPeerRoutePages: true,
           initID: "test-id",
           wantRunning: false,
         });
@@ -3935,6 +3969,7 @@ describe("initBackground", () => {
 
         expect(nativePort.postMessage).toHaveBeenCalledWith({
           cmd: "init",
+          acceptPeerRoutePages: true,
           initID: "test-id",
           wantRunning: false,
         });
@@ -3959,6 +3994,7 @@ describe("initBackground", () => {
 
         expect(nativePort.postMessage).toHaveBeenCalledWith({
           cmd: "init",
+          acceptPeerRoutePages: true,
           initID: "test-id",
           wantRunning: true,
         });

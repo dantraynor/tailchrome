@@ -76,6 +76,49 @@ describe("auth key sign-in", () => {
     expect(document.activeElement).toBe(next);
     expect(root.querySelector<HTMLFormElement>(".auth-key-form")!.hidden).toBe(false);
   });
+
+  it("keeps the empty key field focused across status updates", () => {
+    const { root, state } = render(true);
+    // Opening the form focuses the field, ready for a paste.
+    root.querySelector<HTMLButtonElement>(".auth-key-toggle")!.click();
+    const input = root.querySelector<HTMLInputElement>(".auth-key-input")!;
+    expect(document.activeElement).toBe(input);
+    updateNeedsLogin(root, { ...state });
+    const next = root.querySelector<HTMLInputElement>(".auth-key-input")!;
+    expect(next).not.toBe(input);
+    expect(next.value).toBe("");
+    expect(document.activeElement).toBe(next);
+  });
+});
+
+describe("coordination server editor", () => {
+  it.each([false, true])(
+    "keeps an in-progress server URL across status updates (key sign-in available: %s)",
+    (supportsAuthKeyLogin) => {
+      const root = document.createElement("div");
+      document.body.replaceChildren(root);
+      const state = baseState({
+        backendState: "NeedsLogin",
+        supportsAuthKeyLogin,
+        supportsCustomControlURL: true,
+      });
+      renderNeedsLogin(root, state);
+      const selector = ".coordination-server-editor .coordination-server-input";
+      const input = root.querySelector<HTMLInputElement>(selector)!;
+      input.focus();
+      input.value = "https://headscale.example.com";
+      input.dispatchEvent(new Event("input"));
+
+      updateNeedsLogin(root, { ...state });
+
+      const next = root.querySelector<HTMLInputElement>(selector)!;
+      expect(next).not.toBe(input);
+      expect(next.value).toBe("https://headscale.example.com");
+      expect(document.activeElement).toBe(next);
+      // The server URL must never land in the key field.
+      expect(root.querySelector<HTMLInputElement>(".auth-key-input")?.value ?? "").toBe("");
+    },
+  );
 });
 
 describe("login recovery", () => {

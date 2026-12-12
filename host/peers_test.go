@@ -2,11 +2,13 @@ package main
 
 import (
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
 	"tailscale.com/types/views"
 )
 
@@ -49,5 +51,33 @@ func TestPeerStatusToPeerInfoCopiesRoutingAndIdentityFields(t *testing.T) {
 	}
 	if len(got.Tags) != 1 || got.Tags[0] != "tag:server" {
 		t.Fatalf("tag conversion failed: %#v", got.Tags)
+	}
+}
+
+func TestExtractPeersReturnsStableNameOrder(t *testing.T) {
+	status := &ipnstate.Status{Peer: map[key.NodePublic]*ipnstate.PeerStatus{}}
+	for _, peer := range []*ipnstate.PeerStatus{
+		{ID: "n4", HostName: "Zulu", DNSName: "zulu.example.ts.net."},
+		{ID: "n1", HostName: "alpha", DNSName: "alpha.example.ts.net."},
+		{ID: "n3", HostName: "Mike"}, // no MagicDNS name: listed by hostname
+		{ID: "n6", HostName: "twin", DNSName: "twin.example.ts.net."},
+		{ID: "n5", HostName: "twin", DNSName: "twin.example.ts.net."},
+		{ID: "n2", HostName: "bravo", DNSName: "Bravo.example.ts.net."},
+		{ID: "n7", HostName: "alpha", DNSName: "alpha-2.example.ts.net."},
+	} {
+		status.Peer[key.NewNode().Public()] = peer
+	}
+	// Ordered by machine name, so "alpha" precedes "alpha-2".
+	want := []string{"n1", "n7", "n2", "n3", "n5", "n6", "n4"}
+
+	// The source is a map, so a single call cannot show the order is stable.
+	for range 50 {
+		var got []string
+		for _, peer := range extractPeers(status, true) {
+			got = append(got, peer.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("peer order = %v, want %v", got, want)
+		}
 	}
 }

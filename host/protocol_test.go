@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,9 +86,58 @@ func TestSendTruncatesOversizedStatus(t *testing.T) {
 	}
 }
 
+func TestTruncatedStatusIncludesRoutesForOmittedPeers(t *testing.T) {
+	var out bytes.Buffer
+	h := newHost(nil, &out)
+	h.acceptPeerRoutePages.Store(true)
+	peers := make([]PeerInfo, 5000)
+	for i := range peers {
+		name := fmt.Sprintf("device-%04d", i)
+		peers[i] = PeerInfo{ID: name, DNSName: name + ".example.ts.net."}
+	}
+	peers[0].DNSName = "foreign.other.net."
+	peers[1].DNSName = "nested.app.example.ts.net."
+	exit := &peers[len(peers)-1]
+	exit.ExitNodeOption = true
+	router := &peers[len(peers)-2]
+	router.IsSubnetRouter = true
+	router.Subnets = []string{"10.25.0.0/16", "fd00:25::/64", "0.0.0.0/0"}
+	status := &StatusUpdate{
+		Peers: peers, MagicDNSSuffix: "example.ts.net",
+		SelfNode: &PeerInfo{DNSName: "self.example.ts.net."},
+	}
+	h.send(Reply{Cmd: "status", Status: status})
+	replies := decodeAllReplies(t, &out)
+	if len(replies) < 3 {
+		t.Fatalf("wanted multiple route pages and a status, got %d frames", len(replies))
+	}
+	last := replies[len(replies)-1].Status
+	if last == nil || !last.PeersTruncated || last.PeerRoutePages != len(replies)-1 || len(last.Peers) >= len(peers) {
+		t.Fatal("expected a truncated peer list after the complete routing pages")
+	}
+	if !slices.ContainsFunc(last.Peers, func(peer PeerInfo) bool {
+		return peer.ExitNodeOption && peer.ID == exit.ID
+	}) {
+		t.Fatal("truncation omitted the only selectable exit node")
+	}
+	var names, subnets []string
+	for i, reply := range replies[:len(replies)-1] {
+		if reply.PeerRoutePage == nil || reply.PeerRoutePage.Index != i || reply.PeerRoutePage.ShortNames == nil || reply.PeerRoutePage.SubnetCIDRs == nil {
+			t.Fatal("missing routing page arrays")
+		}
+		names = append(names, reply.PeerRoutePage.ShortNames...)
+		subnets = append(subnets, reply.PeerRoutePage.SubnetCIDRs...)
+	}
+	if len(names) != len(peers)-2+1 || !slices.Contains(names, router.ID) || !slices.Contains(names, "self") ||
+		slices.Contains(names, "foreign") || slices.Contains(names, "nested") || !slices.Equal(subnets, []string{"10.25.0.0/16", "fd00:25::/64"}) {
+		t.Fatalf("unexpected routes: %d short names, subnets %v", len(names), subnets)
+	}
+}
+
 func TestSendDropsReplyStillOversizedAfterTruncation(t *testing.T) {
 	var out bytes.Buffer
 	h := newHost(nil, &out)
+	h.acceptPeerRoutePages.Store(true)
 	peers := make([]PeerInfo, 100)
 	for i := range peers {
 		peers[i] = PeerInfo{

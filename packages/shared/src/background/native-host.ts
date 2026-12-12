@@ -2,6 +2,7 @@ import type {
   HelperFailure,
   NativeRequest,
   NativeReply,
+  PeerRoutes,
 } from "../types";
 import {
   RECONNECT_BASE_MS,
@@ -102,8 +103,9 @@ export class NativeHostConnection {
     }
     this.port = port;
 
+    const routePages: PeerRoutes[] = [];
     port.onMessage.addListener((msg: unknown) => {
-      this.handleMessage(port, msg);
+      this.handleMessage(port, msg, routePages);
     });
 
     port.onDisconnect.addListener(() => {
@@ -115,6 +117,7 @@ export class NativeHostConnection {
       port.postMessage({
         cmd: "init",
         initID: this.profileID,
+        acceptPeerRoutePages: true,
         ...(wantRunning !== undefined ? { wantRunning } : {}),
       });
     } catch (err) {
@@ -152,14 +155,40 @@ export class NativeHostConnection {
     }
   }
 
-  private handleMessage(sourcePort: chrome.runtime.Port, msg: unknown): void {
+  private handleMessage(sourcePort: chrome.runtime.Port, msg: unknown, routePages: PeerRoutes[]): void {
     if (sourcePort !== this.port) return;
     if (!isValidNativeReply(msg)) {
+      routePages.length = 0;
       // Unknown envelopes can contain arbitrary helper state. Keep only the
       // classification code; never serialize the payload into diagnostics.
       this.emitDiagnostic("native-message-invalid", null);
       return;
     }
+
+    if (msg.peerRoutePage) {
+      if (msg.peerRoutePage.index === 0) routePages.length = 0;
+      if (msg.peerRoutePage.index !== routePages.length) {
+        routePages.length = 0;
+        this.emitDiagnostic("native-peer-route-pages-incomplete", null);
+        return;
+      }
+      routePages.push(msg.peerRoutePage);
+      return;
+    }
+    // The helper writes each set of pages and its status under one lock.
+    // Publish a single policy update, scoped to this connection and status.
+    if (msg.status?.peerRoutePages !== undefined) {
+      if (msg.status.peerRoutePages !== routePages.length) {
+        routePages.length = 0;
+        this.emitDiagnostic("native-peer-route-pages-incomplete", null);
+        return;
+      }
+      msg.status.peerRoutes = {
+        shortNames: routePages.flatMap(page => page.shortNames),
+        subnetCIDRs: routePages.flatMap(page => page.subnetCIDRs),
+      };
+    }
+    routePages.length = 0;
 
     // A message from the host means the connection is healthy — reset backoff
     this.reconnectDelay = RECONNECT_BASE_MS;
@@ -324,6 +353,10 @@ function isNullableStringArray(value: unknown): boolean {
   return value === null || isStringArray(value);
 }
 
+function isPeerRoutes(value: unknown): boolean {
+  return isRecord(value) && isStringArray(value.shortNames) && isStringArray(value.subnetCIDRs);
+}
+
 function hasOwn(record: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
@@ -465,6 +498,10 @@ function isStatus(value: unknown): boolean {
     isNullableStringArray(value["health"]) &&
     optionalField(value, "error", isNullableString) &&
     optionalField(value, "peersTruncated", isBoolean) &&
+    optionalField(value, "peerRoutePages", count =>
+      value.peersTruncated === true && typeof count === "number" && Number.isSafeInteger(count) && count > 0
+    ) &&
+    optionalField(value, "peerRoutes", isPeerRoutes) &&
     optionalField(value, "totalPeers", isFiniteNumber)
   );
 }
@@ -557,6 +594,8 @@ export function isValidNativeReply(value: unknown): value is NativeReply {
     ["init", isInit],
     ["pong", isPong],
     ["status", isStatus],
+    ["peerRoutePage", page => isRecord(page) && Number.isSafeInteger(page.index) &&
+      typeof page.index === "number" && page.index >= 0 && isPeerRoutes(page)],
     ["profiles", isProfiles],
     ["exitNodeSuggestion", isExitNodeSuggestion],
     ["fileSendProgress", isFileSendProgress],
