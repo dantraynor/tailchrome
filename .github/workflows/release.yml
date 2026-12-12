@@ -74,7 +74,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: corepack enable
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
@@ -211,7 +211,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
@@ -345,7 +345,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.build.outputs.source_sha }}
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: host/go.mod
           cache-dependency-path: host/go.sum
