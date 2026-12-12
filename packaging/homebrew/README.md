@@ -1,12 +1,22 @@
 # Homebrew installation
 
-This repository is a Homebrew tap. The macOS cask uses a signed, notarized
-universal package. The formula builds from a checksummed source archive on
+The [Tailchrome tap](https://github.com/dantraynor/homebrew-tailchrome) offers a
+signed, notarized universal macOS cask. The formula builds from a checksummed source archive on
 macOS and Linux, with Go as a build dependency. Both remain pinned to the
 latest published release; development version bumps do not update the tap.
 
 ```bash
-brew tap dantraynor/tailchrome https://github.com/dantraynor/tailchrome
+brew tap dantraynor/tailchrome
+```
+
+**Already tapped the application repository?** If you originally supplied
+`https://github.com/dantraynor/tailchrome` as the tap URL, switch to the dedicated
+repository once to receive future updates. The old definitions are frozen.
+Save any local edits to the tap first: `update-reset` discards them in that checkout.
+
+```bash
+brew tap --custom-remote dantraynor/tailchrome https://github.com/dantraynor/homebrew-tailchrome
+brew update-reset "$(brew --repository dantraynor/tailchrome)"
 ```
 
 Install the browser extension separately from the
@@ -94,7 +104,8 @@ Homebrew in WSL does not install a Windows helper. Use the
 
 ## Maintaining the tap
 
-`Casks/tailchrome.rb` and `Formula/tailchrome.rb` track the latest **published**
+In `dantraynor/homebrew-tailchrome`, `Casks/tailchrome.rb` and
+`Formula/tailchrome.rb` track the latest **published**
 stable helper release. Do not bump them with `scripts/bump-version.sh`: the
 cask's final checksum is available only after signing, notarization, and packaging.
 
@@ -104,18 +115,13 @@ After protected helper publication succeeds, `Publish Helper Release` calls
 archive, checks its declared version, and computes the formula's SHA-256.
 GitHub's source archive is separate from the signed package manifest; review
 its tag and checksum independently. The workflow updates both definitions,
-tests the updater, and opens a pull request against `main`. It uses this
-repository's `GITHUB_TOKEN`; no separate tap repository or PAT is needed.
-Merge the update PR to make the new version
-available through `brew update`.
+tests the updater, and opens a pull request against `main` in the dedicated
+tap. Merge there after the tap checks pass to publish through `brew update`.
 
-For automatic PR creation, enable **Settings → Actions → General → Workflow
-permissions → Allow GitHub Actions to create and approve pull requests**. This
-workflow only creates PRs; it does not approve or merge them. Approve any pending
-CI workflow runs on the automated PR before merging; see GitHub's
-[GITHUB_TOKEN workflow rules](https://docs.github.com/en/actions/concepts/security/github_token).
-If your GitHub deployment does not create runs for these PRs, close and reopen
-the PR as a maintainer to trigger CI. The workflow also saves a
+In `dantraynor/tailchrome`, configure the Actions secret `HOMEBREW_TAP_TOKEN`
+with a fine-grained token limited to `dantraynor/homebrew-tailchrome` with
+**Contents** and **Pull requests** set to **Read and write**. Without it,
+apply the saved patch in the tap checkout. The workflow saves a
 `homebrew-update-vX.Y.Z` patch artifact so updates remain available when PR
 creation is disabled or branch protection prevents the push. A PR creation
 failure produces a warning with this fallback and does not fail the helper
@@ -130,6 +136,7 @@ For a manual update, replace `vX.Y.Z` with the published release tag:
 
 ```bash
 mkdir -p .context/homebrew-update
+git clone https://github.com/dantraynor/homebrew-tailchrome .context/homebrew-update/tap
 gh release download vX.Y.Z --repo dantraynor/tailchrome \
   --pattern SHA256SUMS.txt --dir .context/homebrew-update
 # Compare this digest with the approved publication summary before continuing.
@@ -139,8 +146,9 @@ curl --fail --location --proto '=https' --tlsv1.2 \
   --output .context/homebrew-update/vX.Y.Z.tar.gz
 shasum -a 256 .context/homebrew-update/vX.Y.Z.tar.gz
 node scripts/update-homebrew.mjs vX.Y.Z .context/homebrew-update/SHA256SUMS.txt \
-  .context/homebrew-update/vX.Y.Z.tar.gz
+  .context/homebrew-update/vX.Y.Z.tar.gz .context/homebrew-update/tap
 pnpm test:homebrew
+cd .context/homebrew-update/tap
 git diff --check
 git diff -- Casks/tailchrome.rb Formula/tailchrome.rb
 ```
@@ -171,5 +179,5 @@ brew test homebrew/core/tailchrome
 
 Homebrew reviews eligibility and generates bottles through its own CI. Core
 acceptance is separate from this project's tap; the release workflow above
-updates only this repository. Once accepted, submit later core updates through
+updates only the dedicated tap. Once accepted, submit later core updates through
 Homebrew's contribution process as well.

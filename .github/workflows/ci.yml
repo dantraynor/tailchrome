@@ -277,12 +277,8 @@ jobs:
       - name: Add Linux Homebrew to PATH
         if: runner.os == 'Linux'
         run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
-      - name: Tap the checkout under test
-        run: |
-          set -euo pipefail
-          tap="$(brew --repository)/Library/Taps/dantraynor/homebrew-tailchrome"
-          mkdir -p "$(dirname "$tap")"
-          ln -s "$GITHUB_WORKSPACE" "$tap"
+      - name: Install the published tap by shorthand
+        run: brew tap dantraynor/tailchrome
       - name: Build the formula from source and test registration and removal
         run: |
           set -euo pipefail
@@ -294,6 +290,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
+          brew trust --cask dantraynor/tailchrome/tailchrome
           brew style --cask dantraynor/tailchrome/tailchrome
           brew info --cask --json=v2 dantraynor/tailchrome/tailchrome
           brew fetch --cask dantraynor/tailchrome/tailchrome

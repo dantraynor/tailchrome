@@ -2,6 +2,9 @@ name: Update Homebrew
 
 on:
   workflow_call:
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: false
     inputs:
       release_tag:
         required: true
@@ -29,25 +32,32 @@ concurrency:
 
 jobs:
   update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
     env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+      TAP_REPO: dantraynor/homebrew-tailchrome
       RELEASE_TAG: ${{ inputs.release_tag }}
       EXPECTED_MANIFEST_DIGEST: ${{ inputs.sha256sums_digest }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           ref: main
+          persist-credentials: false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          repository: ${{ env.TAP_REPO }}
+          ref: main
+          path: tap
+          persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           package-manager-cache: false
       - name: Verify the published release manifest and fetch its source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -67,15 +77,16 @@ jobs:
           source_version="${RELEASE_TAG#v}"
           tar -xzOf "$source_archive" "tailchrome-$source_version/packages/extension/package.json" | \
             jq -e --arg version "$source_version" '.version == $version'
-          node scripts/update-homebrew.mjs "$RELEASE_TAG" "$manifest" "$source_archive"
+          node scripts/update-homebrew.mjs "$RELEASE_TAG" "$manifest" "$source_archive" tap
           source_sha256="$(sha256sum "$source_archive" | cut -d' ' -f1)"
           echo "SOURCE_ARCHIVE_SHA256=$source_sha256" >> "$GITHUB_ENV"
           node --test scripts/update-homebrew.test.mjs
+          cd tap
           ruby -c Casks/tailchrome.rb
           ruby -c Formula/tailchrome.rb
           git diff --check
       - name: Save the update for manual application
-        run: git diff -- Casks/tailchrome.rb Formula/tailchrome.rb > homebrew-update.patch
+        run: git -C tap diff -- Casks/tailchrome.rb Formula/tailchrome.rb > homebrew-update.patch
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: homebrew-update-${{ inputs.release_tag }}
@@ -83,12 +94,18 @@ jobs:
       - name: Open an update pull request
         id: pull-request
         continue-on-error: true
+        working-directory: tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GH_REPO: ${{ env.TAP_REPO }}
         run: |
           set -euo pipefail
           if git diff --quiet -- Casks/tailchrome.rb Formula/tailchrome.rb; then
             echo "Homebrew already points to $RELEASE_TAG." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          : "${GH_TOKEN:?HOMEBREW_TAP_TOKEN is not configured}"
+          gh auth setup-git --hostname github.com
           branch="automation/homebrew-$RELEASE_TAG"
           existing_pr="$(gh pr list --base main --head "$branch" --state open --json url --jq '.[0].url // empty')"
           if [ -n "$existing_pr" ]; then
@@ -113,7 +130,7 @@ jobs:
             printf "The cask checksum comes from the final SHA256SUMS.txt, verified against \`%s\`.\n\n" "$EXPECTED_MANIFEST_DIGEST"
             printf "The source archive for the release tag has SHA-256 \`%s\`.\n\n" "$SOURCE_ARCHIVE_SHA256"
             printf 'Validation: Homebrew updater tests, Ruby syntax checks, and git diff --check.\n\n'
-            printf 'Approve any pending CI workflow runs on this automated PR before merging. If your GitHub deployment does not create runs for GITHUB_TOKEN PRs, close and reopen the PR as a maintainer to trigger CI.\n'
+            printf 'Wait for the tap checks on Linux and macOS before merging.\n'
           } > "$body"
           gh pr create --base main --head "$branch" \
             --title "chore(homebrew): update to $RELEASE_TAG" --body-file "$body" \
@@ -121,8 +138,8 @@ jobs:
       - name: Report the manual fallback
         if: steps.pull-request.outcome == 'failure'
         run: |
-          echo "::warning::Could not open the Homebrew update PR. Apply the saved patch artifact or enable Actions PR creation and rerun Update Homebrew."
+          echo "::warning::Could not open the Homebrew update PR. Check HOMEBREW_TAP_TOKEN or apply the patch in $TAP_REPO."
           {
             echo "Homebrew update PR creation failed; the helper release remains published."
-            echo "Download the homebrew-update-$RELEASE_TAG patch artifact and apply it in a normal pull request, or enable Actions PR creation and rerun this workflow."
+            echo "Apply the homebrew-update-$RELEASE_TAG patch artifact in $TAP_REPO or fix tap access and rerun this workflow."
           } >> "$GITHUB_STEP_SUMMARY"
