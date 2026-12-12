@@ -2,7 +2,7 @@ diff --git a/dist/addons-linter.js b/dist/addons-linter.js
 index 1d08d742cc947939861dadd4573e048c700637a8..22affaa15248c6b7b533fce6fab4b76674d53fc8 100644
 --- a/dist/addons-linter.js
 +++ b/dist/addons-linter.js
-@@ -3081,12 +3081,19 @@ async function getStreamImageSize(stream) {
+@@ -3111,12 +3111,19 @@ async function getStreamImageSize(stream) {
    for await (const chunk of stream) {
      chunks.push(chunk);
      try {
@@ -24,7 +24,7 @@ index 1d08d742cc947939861dadd4573e048c700637a8..22affaa15248c6b7b533fce6fab4b766
  }
  async function getImageMetadata(io, iconPath) {
    // Get a non-utf8 input stream by setting encoding to null.
-@@ -4161,7 +4168,7 @@ module.exports = require("@fregante/relaxed-json");
+@@ -4213,7 +4220,7 @@ module.exports = require("@fregante/relaxed-json");
  /* 33 */
  /***/ ((module) => {
  
@@ -33,7 +33,7 @@ index 1d08d742cc947939861dadd4573e048c700637a8..22affaa15248c6b7b533fce6fab4b766
  
  /***/ }),
  /* 34 */
-@@ -5127,7 +5134,150 @@ exports.deepPatch = deepPatch;
+@@ -5180,7 +5187,150 @@ exports.deepPatch = deepPatch;
  /* 46 */
  /***/ ((module) => {
  
