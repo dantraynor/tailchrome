@@ -141,8 +141,10 @@ func (h *Host) serveHTTPProxy(ln net.Listener) error {
 
 func (h *Host) httpProxyHandler() http.Handler {
 	proxy := &httputil.ReverseProxy{
-		Director: func(req *http.Request) {
-			// No-op: we handle the request ourselves.
+		Rewrite: func(req *httputil.ProxyRequest) {
+			// Rewrite strips forwarding headers. The origin interprets the query,
+			// so pass it through exactly as the browser sent it.
+			req.Out.URL.RawQuery = req.In.URL.RawQuery
 		},
 		Transport: &http.Transport{
 			DialContext:       h.tsnetDialer,
