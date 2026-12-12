@@ -51,6 +51,7 @@ function New-TestExecutable {
   $PublishRoot = Join-Path $ProjectRoot "publish"
   $ProjectPath = Join-Path $ProjectRoot "$Name.csproj"
   New-Item -ItemType Directory -Force -Path $ProjectRoot | Out-Null
+  [IO.File]::WriteAllBytes((Join-Path $ProjectRoot "payload.bin"), $FixturePayload)
   Set-Content -LiteralPath $ProjectPath -Encoding utf8NoBOM -Value @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -58,9 +59,13 @@ function New-TestExecutable {
     <TargetFramework>net8.0</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
     <UseAppHost>true</UseAppHost>
     <AssemblyName>$Name</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="payload.bin" />
+  </ItemGroup>
 </Project>
 "@
   Set-Content `
@@ -205,6 +210,8 @@ New-Item -ItemType Directory -Force -Path $TestRoot | Out-Null
 try {
   $Primary = New-TestCertificate -Subject $TestSubject -Name "primary"
 
+  $FixturePayload = [byte[]]::new(4MB)
+  [Random]::new(42).NextBytes($FixturePayload)
   $UnsignedExe = Join-Path $TestRoot "unsigned.exe"
   New-TestExecutable -Path $UnsignedExe -Name "unsigned" -ExitCode 0
 
@@ -346,7 +353,7 @@ try {
 
   $EmptyWxs = Join-Path $TestRoot "empty.wxs"
   $NonHelperPayload = Join-Path $TestRoot "readme.txt"
-  Set-Content -LiteralPath $NonHelperPayload -Encoding utf8NoBOM -Value "No helper payload"
+  [IO.File]::WriteAllBytes($NonHelperPayload, $FixturePayload)
   Set-Content -LiteralPath $EmptyWxs -Encoding utf8NoBOM -Value @'
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Empty Test Package" Manufacturer="Tesseras" Version="0.0.0" UpgradeCode="925835D6-D73E-48E6-8E3B-C5B04B14FE55">

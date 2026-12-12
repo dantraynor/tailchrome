@@ -136,7 +136,7 @@ release candidates. Follow the [release checklist](RELEASE_CHECKLIST.md):
 
 1. Prepare a clean x64 image with current Windows/Defender, PowerShell 7, Git,
    and the GitHub Actions runner. Verify the Defender initializer and capture
-   an immutable Azure image version or snapshot before exposing it to candidate
+   an immutable image version (such as an EC2 AMI) or snapshot before exposing it to candidate
    files. Retain the readiness evidence with the image record.
 2. Record that approved image's actual identifier in the **environment-scoped**
    `WINDOWS_DEFENDER_IMAGE_ID` under `windows-defender-validation`. The VM must
@@ -150,6 +150,23 @@ release candidates. Follow the [release checklist](RELEASE_CHECKLIST.md):
    with `--ephemeral` and labels `self-hosted,Windows,X64,tailchrome-defender-<run-id>`.
    Run elevated for the `scan-windows-defender` job, then destroy the VM. Do not
    put the registration token into a snapshot, source file, or evidence report.
+
+### Install the pre-job hook
+
+Install a reviewed copy of `scripts/windows-defender-pre-job.ps1` outside the
+runner and checkout directories on the clean image. Protect the directory from
+unprivileged writes. Set `ACTIONS_RUNNER_HOOK_JOB_STARTED` to the absolute
+path of that copy in the runner's host configuration before starting it.
+On each fresh VM, verify the actual image against the approved image record
+before setting the machine variable. Place `approval.json` beside the hook
+only after review, never in the reusable image. Use a JSON object with string
+fields `runId`, `attempt`, `tag`, `sha` (full lowercase commit SHA), and
+`imageId` from the reviewed deployment and approved image record, not job inputs.
+
+Run `pwsh -File scripts/windows-defender-pre-job.test.ps1` for offline checks.
+Before trusting a new image, verify on a disposable host that the runner invokes
+the hook and stops before checkout on a mismatch. Retain the external log and
+destroy the host. Offline checks alone do not establish runner isolation.
 
 For the next release, scan the final x64 EXE, ARM64 EXE, and x64 MSI produced by
 that candidate run. Complete the separate Windows 11 and native ARM64 lifecycle
