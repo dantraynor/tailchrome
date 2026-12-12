@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,6 +40,10 @@ const approvedRequiredCategories = ["browsingActivity", "websiteContent"];
 
 await assertExists(firefoxZip, "Firefox ZIP");
 await assertExists(firefoxSourcesZip, "Firefox sources ZIP");
+const emptyZipBytes = 22;
+if ((await stat(firefoxSourcesZip)).size <= emptyZipBytes) {
+  throw new Error("Firefox sources ZIP is empty");
+}
 await assertExists(resolve(buildDir, "manifest.json"), "Firefox manifest");
 
 const manifest = JSON.parse(

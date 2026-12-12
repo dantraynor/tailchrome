@@ -1,6 +1,6 @@
 {
   "private": true,
-  "packageManager": "pnpm@10.33.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "pnpm build:chrome && pnpm build:firefox",
     "build:chrome": "pnpm --filter @tailchrome/extension build:chrome",
@@ -29,6 +29,6 @@
     "clean": "pnpm --filter @tailchrome/extension clean && rm -rf dist/"
   },
   "devDependencies": {
-    "puppeteer": "^25.17.0"
+    "puppeteer": "^26.0.0"
   }
 }

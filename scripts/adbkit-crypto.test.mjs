@@ -18,7 +18,6 @@ import test from 'node:test';
 const extensionRequire = createRequire(new URL('../packages/extension/package.json', import.meta.url));
 const webExtRequire = createRequire(extensionRequire.resolve('web-ext'));
 const wxtRequire = createRequire(extensionRequire.resolve('wxt'));
-const webExtRunRequire = createRequire(wxtRequire.resolve('web-ext-run'));
 const adbkitEntry = webExtRequire.resolve('@devicefarmer/adbkit');
 const adbkitRequire = createRequire(adbkitEntry);
 const adbkitRoot = dirname(dirname(adbkitEntry));
@@ -76,7 +75,7 @@ function parseSsh(output) {
 }
 
 test('both Firefox tooling paths load patched adbkit without node-forge', () => {
-  assert.equal(webExtRunRequire.resolve('@devicefarmer/adbkit'), adbkitEntry);
+  assert.equal(wxtRequire.resolve('web-ext'), extensionRequire.resolve('web-ext'));
   assert.equal(adbkitRequire('../package.json').version, '3.3.9');
   assert.throws(() => adbkitRequire.resolve('node-forge'), { code: 'MODULE_NOT_FOUND' });
   const client = adb.createClient({ host: '127.0.0.1', port: 5037 });

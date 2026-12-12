@@ -1,12 +1,16 @@
 packages:
   - packages/*
 
-onlyBuiltDependencies:
-  - esbuild
-  - puppeteer
+allowBuilds:
+  esbuild: true
+  puppeteer: true
+  spawn-sync: false
 
 # Security floors for transitive dependencies. Selectors such as
 # "cross-spawn@7" only target that major; keep each value within it.
+minimumReleaseAgeExclude:
+  - web-ext@10.10.0
+
 overrides:
   picomatch: ^4.0.4
   vite: ^7.3.8
@@ -35,10 +39,10 @@ overrides:
   '@devicefarmer/adbkit>node-forge': '-'
 
 packageExtensions:
-  addons-linter@10.10.0:
+  addons-linter@10.17.0:
     dependencies:
       probe-image-size: ^7.4.0
 
 patchedDependencies:
-  addons-linter@10.10.0: patches/addons-linter@10.10.0.patch
+  addons-linter@10.17.0: patches/addons-linter@10.17.0.patch
   '@devicefarmer/adbkit@3.3.9': patches/@devicefarmer__adbkit@3.3.9.patch
