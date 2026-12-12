@@ -39,8 +39,13 @@ try {
     args: ["--ignore-certificate-errors", ...(process.env.CI === "true" ? ["--no-sandbox"] : [])],
   });
   const { chromeExtensionId } = JSON.parse(readFileSync("config/extension-ids.json", "utf8"));
-  const clientId = await browser.installExtension(clientDir);
-  const client = await (await browser.waitForTarget(t => t.type() === "service_worker" && t.url().includes(clientId))).worker();
+  const installedClient = await browser.installExtension(clientDir);
+  // Puppeteer 25 returns the extension ID; Puppeteer 26 returns an Extension.
+  const clientId = typeof installedClient === "string" ? installedClient : installedClient.id;
+  const clientTarget = await browser.waitForTarget(target =>
+    target.type() === "service_worker" && target.url() === `chrome-extension://${clientId}/worker.js`,
+  );
+  const client = await clientTarget.worker();
   const popup = await browser.newPage();
   await popup.goto(`chrome-extension://${chromeExtensionId}/popup.html`);
   await popup.evaluate(() => {
@@ -48,7 +53,18 @@ try {
     globalThis.testPort = port;
     port.onMessage.addListener(msg => { if (msg.type === "state") globalThis.testState = msg.state; });
   });
-  const waitForReady = port => popup.waitForFunction(expected => globalThis.testState?.proxyPort === expected && globalThis.testState?.routingHealth?.status === "active", { timeout: 10_000 }, port);
+  const waitForReady = port => popup.waitForFunction(async expected => {
+    const state = globalThis.testState;
+    if (state?.proxyPort !== expected || state.routingHealth?.status !== "active") return false;
+    // After a restart the new port can arrive with the previous helper's
+    // active status. Wait for Chrome to replace the probe-only PAC as well.
+    const { value, levelOfControl } = await chrome.proxy.settings.get({ incognito: false });
+    const pac = value.pacScript;
+    return levelOfControl === "controlled_by_this_extension" &&
+      value.mode === "pac_script" && pac?.mandatory === true &&
+      pac.data?.includes(`PROXY 127.0.0.1:${expected}"`) &&
+      !pac.data.includes("tailchrome-proxy-auth.invalid");
+  }, { timeout: 10_000 }, port);
   const request = async (network, path) => {
     const result = await client.evaluate(async url => {
       const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
