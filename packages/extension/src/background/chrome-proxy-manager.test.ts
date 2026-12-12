@@ -913,6 +913,28 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     manager.clear();
   });
 
+  it("rechecks Only-listed routes after Chrome rejects the mandatory startup PAC", async () => {
+    vi.useFakeTimers();
+    const { report, responses, onError } = setup(baseState({
+      exitNode: { id: "exit", hostname: "exit", dnsName: "exit.example.ts.net", online: true, location: null },
+      domainSplit: { mode: "only", domains: ["listed.test"] },
+    }));
+    onError({ error: "net::ERR_MANDATORY_PROXY_CONFIGURATION_FAILED", details: "", fatal: true });
+    responses[0]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "blocked" }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(currentRoute("listed.test")).toBe("PROXY 127.0.0.1:1");
+    expect(currentRoute("other.test")).toBe("DIRECT");
+    responses[1]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" });
+    expect(currentRoute("listed.test")).toBe("PROXY 127.0.0.1:1055");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("rechecks an unreachable proxy and restores Only-listed routes after a verified response", async () => {
     vi.useFakeTimers();
     const { report, responses, onError } = setup(baseState({
