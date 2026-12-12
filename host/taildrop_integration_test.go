@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"io"
+	"net"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"tailscale.com/client/local"
-	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
 	"tailscale.com/tsnet"
@@ -36,26 +36,25 @@ func TestTaildropTransfersBetweenEmbeddedNodes(t *testing.T) {
 	}
 	control.HTTPTestServer = httptest.NewServer(control)
 	t.Cleanup(control.HTTPTestServer.Close)
-	startNode := func(name string) (*local.Client, *ipnstate.Status) {
-		t.Helper()
-		node := &tsnet.Server{
-			Dir: t.TempDir(), Hostname: name, ControlURL: control.HTTPTestServer.URL,
-			Store: new(mem.Store), Ephemeral: true,
-			Logf: logger.Discard, UserLogf: logger.Discard,
-		}
-		t.Cleanup(func() { node.Close() })
-		status, err := node.Up(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lc, err := node.LocalClient()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return lc, status
+	t.Setenv("TS_CONTROL_URL", control.HTTPTestServer.URL)
+	h := initPrefsTestHost(t, t.TempDir(), "browser", true)
+	if _, err := h.ts.Up(ctx); err != nil {
+		t.Fatal(err)
 	}
-	sender, _ := startNode("taildrop-sender")
-	receiver, receiverStatus := startNode("taildrop-receiver")
+	receiverNode := &tsnet.Server{
+		Dir: t.TempDir(), Hostname: "taildrop-receiver", ControlURL: control.HTTPTestServer.URL,
+		Store: new(mem.Store), Ephemeral: true,
+		Logf: logger.Discard, UserLogf: logger.Discard,
+	}
+	t.Cleanup(func() { receiverNode.Close() })
+	receiverStatus, err := receiverNode.Up(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := receiverNode.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
 	targetID := receiverStatus.Self.ID
 	files, err := receiver.WaitingFiles(ctx)
 	if err != nil {
@@ -65,41 +64,47 @@ func TestTaildropTransfersBetweenEmbeddedNodes(t *testing.T) {
 		t.Fatalf("fresh receiver has %d waiting files", len(files))
 	}
 
-	// PeerAPI ports arrive in control-plane updates after a node is running.
-	// Wait for the actual recipient to be advertised before attempting a send.
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for found := false; !found; {
-		targets, err := sender.FileTargets(ctx)
-		if err != nil {
-			t.Fatalf("sender FileTargets: %v", err)
-		}
-		for _, target := range targets {
-			if target.Node.StableID == targetID {
-				found = true
-			}
-		}
-		if found {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("receiver never became a Taildrop target:", ctx.Err())
-		case <-ticker.C:
-		}
-	}
-
+	// Recover on the same native port between two file chunks.
 	const filename = "tailchrome-integration.bin"
 	payload := bytes.Repeat([]byte{0, 1, 2, 127, 128, 254, 255}, 32768)
-	var output bytes.Buffer
-	h := newHost(nil, &output)
-	h.runPushFile(ctx, sender, string(targetID), targetID, filename, payload, 0)
-	replies := decodeAllReplies(t, &output)
-	if len(replies) == 0 {
-		t.Fatal("no transfer progress replies")
+	chunk := Request{
+		Cmd: "send-file", NodeID: string(targetID), FileName: filename,
+		TransferID: "upload", ChunkCount: 2,
+		FileData: base64.StdEncoding.EncodeToString(payload[:len(payload)/2]),
 	}
-	final := replies[len(replies)-1].FileSendProgress
-	if final == nil || !final.Done || final.Error != "" || final.Percent != 100 {
+	prefsTestRequest(t, h, chunk)
+
+	reader, writer := net.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	deadline, _ := ctx.Deadline()
+	reader.SetReadDeadline(deadline)
+	h.mu.Lock()
+	h.stdout = writer
+	h.mu.Unlock()
+	chunk.ChunkIndex = 1
+	chunk.FileData = base64.StdEncoding.EncodeToString(payload[len(payload)/2:])
+	stateDir := h.stateDirForProfile
+	h.stateDirForProfile = func(id string) (string, error) {
+		go h.handleRequest(chunk)
+		return stateDir(id)
+	}
+	_, sender, generation := h.sessionSnapshot()
+	if err := h.recoverStalledReceivePath(ctx, sender, generation); err != nil {
+		t.Fatal(err)
+	}
+	if node, _, current := h.sessionSnapshot(); current == generation || node == nil {
+		t.Fatal("recovery did not replace the sending node")
+	}
+	var final *FileSendProgressReply
+	for final == nil || !final.Done {
+		reply := decodeReply(t, reader)
+		if reply.Error != nil {
+			t.Fatal(reply.Error.Message)
+		}
+		final = reply.FileSendProgress
+	}
+	if final.Error != "" || final.Percent != 100 {
 		t.Fatalf("transfer did not complete successfully: %+v", final)
 	}
 	if final.Name != filename || final.TargetNodeID != string(targetID) {

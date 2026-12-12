@@ -167,6 +167,10 @@ func (h *Host) watchIPNBusSession(ctx context.Context, lc *local.Client, generat
 			}
 			if healthChanged {
 				h.lastHealth = health
+				h.lastReceiveStalled = receivePathStalled(n.Health)
+			}
+			if stateChanged || healthChanged || prefsChanged {
+				h.updateReceiveRecoveryLocked(lc, generation)
 			}
 			if netMapChanged || peersChanged {
 				// Replace the domain list so removed routes disappear too.

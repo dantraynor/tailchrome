@@ -39,7 +39,7 @@ type Host struct {
 
 	mu sync.Mutex // protects writes to stdout
 
-	// commandMu serializes the native dispatcher with web logout and shutdown.
+	// commandMu serializes the native dispatcher with web logout, recovery and shutdown.
 	// Besides account transitions, this protects dispatcher-owned startup
 	// correction state from concurrent web requests.
 	commandMu sync.Mutex
@@ -73,8 +73,12 @@ type Host struct {
 	lastBrowseToURL     string
 	lastPrefs           *PrefsView
 	lastHealth          []string
+	lastReceiveStalled  bool     // ReceiveIPv4 health warning is active; see receive_recovery.go.
 	lastSplitDNSDomains []string // Normalized once per netmap; never mutated in place.
 	lastNetMap          *netmap.NetworkMap
+	// stateMu also guards the worker for the current IPv4 stall and its cooldown.
+	recoveryCancel context.CancelFunc
+	lastRecovery   time.Time
 
 	pendingMu        sync.Mutex
 	pendingTransfers map[string]*fileTransferAccumulator
@@ -89,6 +93,10 @@ type Host struct {
 	webChanging bool
 	webActive   map[*http.Request]func()
 	webRequests sync.WaitGroup
+
+	// recoveryFailed handles a session that could not be restarted. Production
+	// leaves it nil and exits so the browser respawns the helper; tests stub it.
+	recoveryFailed func(error)
 
 	proxyAuth     *ProxyAuth
 	proxyListener net.Listener
@@ -235,6 +243,8 @@ func (h *Host) clearCachedStatus(prefs *ipn.Prefs) {
 	h.lastBrowseToURL = ""
 	h.lastPrefs = nil
 	h.lastHealth = nil
+	h.lastReceiveStalled = false
+	h.cancelReceiveRecoveryLocked()
 	h.lastSplitDNSDomains = nil
 	h.lastNetMap = nil
 	if prefs != nil {
@@ -416,77 +426,13 @@ func (h *Host) handleInit(req Request) {
 	h.sessionMu.Unlock()
 
 	h.cancelStartupCorrection()
-	h.clearWebServer()
-	if oldWatchCancel != nil {
-		oldWatchCancel()
-	}
-	if oldServer != nil {
-		oldServer.Close()
-	}
-	h.cancelTransfers()
+	h.discardPendingTransfers()
+	h.releaseSession(oldServer, oldWatchCancel)
 	h.clearCachedStatus(nil)
 
-	stateDirForProfile := h.stateDirForProfile
-	if stateDirForProfile == nil {
-		stateDirForProfile = func(initID string) (string, error) {
-			homeDir, err := os.UserHomeDir()
-			if err != nil {
-				return "", fmt.Errorf("failed to get home dir: %w", err)
-			}
-			return hostStateDir(homeDir, initID)
-		}
-	}
-	stateDir, err := stateDirForProfile(req.InitID)
-	if err != nil {
-		h.send(Reply{
-			Cmd:  "init",
-			Init: &InitReply{Error: err.Error()},
-		})
-		return
-	}
-	if err := os.MkdirAll(stateDir, 0700); err != nil {
-		h.send(Reply{
-			Cmd:  "init",
-			Init: &InitReply{Error: fmt.Sprintf("failed to create state dir: %v", err)},
-		})
-		return
-	}
-
-	server, saved, err := newProfileServer(stateDir)
+	server, lc, err := h.openProfileSession(req.InitID, nil)
 	if err != nil {
 		h.send(Reply{Cmd: "init", Init: &InitReply{Error: err.Error()}})
-		return
-	}
-
-	if err := server.Start(); err != nil {
-		h.send(Reply{
-			Cmd:  "init",
-			Init: &InitReply{Error: fmt.Sprintf("failed to start tsnet: %v", err)},
-		})
-		return
-	}
-
-	lc, err := server.LocalClient()
-	if err != nil {
-		h.send(Reply{
-			Cmd:  "init",
-			Init: &InitReply{Error: fmt.Sprintf("failed to get local client: %v", err)},
-		})
-		server.Close()
-		return
-	}
-
-	// tsnet.Start resets preferences. Restore the saved settings before making
-	// the session available to the proxy or publishing its first status.
-	prefsCtx, prefsCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	_, err = lc.EditPrefs(prefsCtx, restoredStartupPrefs(saved))
-	prefsCancel()
-	if err != nil {
-		h.send(Reply{
-			Cmd:  "init",
-			Init: &InitReply{Error: fmt.Sprintf("failed to apply startup prefs: %v", err)},
-		})
-		server.Close()
 		return
 	}
 
@@ -503,25 +449,86 @@ func (h *Host) handleInit(req Request) {
 		h.startWantRunningFalseCorrection(lc)
 	}
 
-	// Start watching the IPN bus for state changes with a cancellable context.
+	if !h.installSession(server, lc, req.InitID, generation) {
+		return
+	}
+
+	h.send(Reply{
+		Cmd:  "init",
+		Init: &InitReply{},
+	})
+}
+
+// openProfileSession starts the tsnet server stored for initID and applies its
+// startup preferences. carry, when non-nil, replaces the preferences saved on
+// disk; a session restart uses it to keep the settings that were in effect.
+// The caller owns the returned server until it is installed.
+func (h *Host) openProfileSession(initID string, carry *ipn.MaskedPrefs) (*tsnet.Server, *local.Client, error) {
+	stateDirForProfile := h.stateDirForProfile
+	if stateDirForProfile == nil {
+		stateDirForProfile = func(initID string) (string, error) {
+			homeDir, err := os.UserHomeDir()
+			if err != nil {
+				return "", fmt.Errorf("failed to get home dir: %w", err)
+			}
+			return hostStateDir(homeDir, initID)
+		}
+	}
+	stateDir, err := stateDirForProfile(initID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		return nil, nil, fmt.Errorf("failed to create state dir: %w", err)
+	}
+
+	server, saved, err := newProfileServer(stateDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := server.Start(); err != nil {
+		return nil, nil, fmt.Errorf("failed to start tsnet: %w", err)
+	}
+	lc, err := server.LocalClient()
+	if err != nil {
+		server.Close()
+		return nil, nil, fmt.Errorf("failed to get local client: %w", err)
+	}
+
+	// tsnet.Start resets preferences. Restore the saved settings before making
+	// the session available to the proxy or publishing its first status.
+	prefs := carry
+	if prefs == nil {
+		prefs = restoredStartupPrefs(saved)
+	}
+	prefsCtx, prefsCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_, err = lc.EditPrefs(prefsCtx, prefs)
+	prefsCancel()
+	if err != nil {
+		server.Close()
+		return nil, nil, fmt.Errorf("failed to apply startup prefs: %w", err)
+	}
+	return server, lc, nil
+}
+
+// installSession publishes a started server as the active session and starts
+// its IPN bus watcher. It closes the server and reports false when another
+// transition replaced the session generation in the meantime.
+func (h *Host) installSession(server *tsnet.Server, lc *local.Client, initID string, generation uint64) bool {
 	watchCtx, watchCancel := context.WithCancel(context.Background())
 	h.sessionMu.Lock()
-	if h.sessionGeneration != generation || h.initID != req.InitID {
+	if h.sessionGeneration != generation || h.initID != initID {
 		h.sessionMu.Unlock()
 		watchCancel()
 		server.Close()
-		return
+		return false
 	}
 	h.ts = server
 	h.lc = lc
 	h.watchCancel = watchCancel
 	h.sessionMu.Unlock()
 	go h.watchIPNBus(watchCtx, lc, generation)
-
-	h.send(Reply{
-		Cmd:  "init",
-		Init: &InitReply{},
-	})
+	return true
 }
 
 // applyWantRunningFalse issues a single EditPrefs(WantRunning=false) bounded
@@ -1042,6 +1049,16 @@ func (h *Host) shutdownSession() {
 	h.sessionGeneration++
 	h.sessionMu.Unlock()
 
+	h.clearCachedStatus(nil)
+	h.discardPendingTransfers()
+	h.releaseSession(server, cancelWatch)
+}
+
+// releaseSession closes a session that has already been detached from h, along
+// with its active Taildrop pushes, cached web client and IPN bus watcher.
+// The caller must hold commandMu.
+func (h *Host) releaseSession(server *tsnet.Server, cancelWatch context.CancelFunc) {
+	h.cancelActiveTransfers()
 	h.clearWebServer()
 	if cancelWatch != nil {
 		cancelWatch()
@@ -1049,5 +1066,4 @@ func (h *Host) shutdownSession() {
 	if server != nil {
 		server.Close()
 	}
-	h.cancelTransfers()
 }
