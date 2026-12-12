@@ -6,11 +6,34 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"tailscale.com/client/local"
 )
+
+func TestWaitForTaildropTargetCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		client := &local.Client{OmitAuth: true, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`[]`))}, nil
+		})}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- waitForTaildropTarget(ctx, client, "recipient") }()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) || calls != 1 {
+			t.Fatalf("canceled wait: err=%v, calls=%d; want context.Canceled after one lookup", err, calls)
+		}
+	})
+}
 
 func decodeReply(t *testing.T, reader io.Reader) Reply {
 	t.Helper()
@@ -317,7 +340,7 @@ func TestScheduleCleanupReschedulesForActiveTransfer(t *testing.T) {
 	}
 }
 
-func TestCancelTransfersClearsPartialDataAndCancelsActivePushes(t *testing.T) {
+func TestShutdownClearsPartialDataAndCancelsActivePushes(t *testing.T) {
 	h := newHost(nil, &bytes.Buffer{})
 	h.pendingTransfers = map[string]*fileTransferAccumulator{
 		"partial": {updatedAt: time.Now()},
@@ -325,7 +348,7 @@ func TestCancelTransfersClearsPartialDataAndCancelsActivePushes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.registerActiveTransfer(cancel)
 
-	h.cancelTransfers()
+	h.shutdownSession()
 
 	if len(h.pendingTransfers) != 0 {
 		t.Fatalf("pending transfers were not cleared: %#v", h.pendingTransfers)

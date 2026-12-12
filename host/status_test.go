@@ -261,7 +261,7 @@ func TestWatchIPNBusPublishesSplitDNSChanges(t *testing.T) {
 	}
 }
 
-func startHealthWatcher(t *testing.T, initial ipn.Notify, cachedHealth []string) (chan<- ipn.Notify, net.Conn) {
+func startHealthWatcher(t *testing.T, initial ipn.Notify, cachedHealth []string) (chan<- ipn.Notify, net.Conn, *Host) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
@@ -326,7 +326,7 @@ func startHealthWatcher(t *testing.T, initial ipn.Notify, cachedHealth []string)
 			t.Error("IPN watcher did not stop")
 		}
 	})
-	return notifications, reader
+	return notifications, reader, h
 }
 
 func TestWatchIPNBusPublishesInitialHealth(t *testing.T) {
@@ -343,7 +343,7 @@ func TestWatchIPNBusPublishesInitialHealth(t *testing.T) {
 		{"empty snapshot clears stale warning", &health.State{}, []string{warning}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, reader := startHealthWatcher(t, ipn.Notify{State: new(ipn.Running), Health: tt.health}, tt.cached)
+			_, reader, _ := startHealthWatcher(t, ipn.Notify{State: new(ipn.Running), Health: tt.health}, tt.cached)
 			// No later health event is sent: the initial snapshot must suffice.
 			reader.SetReadDeadline(time.Now().Add(2 * time.Second))
 			reply := decodeReply(t, reader)
@@ -355,7 +355,7 @@ func TestWatchIPNBusPublishesInitialHealth(t *testing.T) {
 }
 
 func TestWatchIPNBusFiltersBuildNoticesAndPublishesHealthChanges(t *testing.T) {
-	notifications, reader := startHealthWatcher(t, ipn.Notify{}, nil)
+	notifications, reader, _ := startHealthWatcher(t, ipn.Notify{}, nil)
 
 	buildNotice := health.UnhealthyState{
 		WarnableCode: tsconst.HealthWarnableIsUsingUnstableVersion,

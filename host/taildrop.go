@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"tailscale.com/client/local"
 	"tailscale.com/tailcfg"
 )
 
@@ -20,12 +21,13 @@ const (
 
 // fileTransferAccumulator holds in-progress chunked send-file payloads.
 type fileTransferAccumulator struct {
-	nodeID     string
-	fileName   string
-	chunkCount int
-	parts      [][]byte
-	totalBytes int64
-	updatedAt  time.Time
+	nodeID        string
+	fileName      string
+	chunkCount    int
+	parts         [][]byte
+	totalBytes    int64
+	updatedAt     time.Time
+	waitForTarget bool
 }
 
 // handleSendFile decodes the base64 file data from the request and sends
@@ -60,7 +62,7 @@ func (h *Host) handleSendFile(req Request) {
 		return
 	}
 
-	h.pushFileData(req.NodeID, tailcfg.StableNodeID(req.NodeID), req.FileName, data, 0)
+	h.pushFileData(req.NodeID, req.FileName, data, 0, false)
 }
 
 func (h *Host) handleSendFileChunked(req Request) {
@@ -164,7 +166,7 @@ func (h *Host) handleSendFileChunked(req Request) {
 		},
 	})
 
-	h.pushFileData(req.NodeID, tailcfg.StableNodeID(req.NodeID), req.FileName, assembled, 50)
+	h.pushFileData(req.NodeID, req.FileName, assembled, 50, acc.waitForTarget)
 }
 
 func (h *Host) pruneExpiredTransfersLocked(now time.Time) {
@@ -200,7 +202,7 @@ func (h *Host) schedulePendingTransferCleanupAfter(transferID string, delay time
 	})
 }
 
-func (h *Host) pushFileData(peerID string, targetID tailcfg.StableNodeID, name string, data []byte, startPercent float64) {
+func (h *Host) pushFileData(peerID, name string, data []byte, startPercent float64, waitForTarget bool) {
 	lc := h.localClient("send-file")
 	if lc == nil {
 		return
@@ -212,13 +214,31 @@ func (h *Host) pushFileData(peerID string, targetID tailcfg.StableNodeID, name s
 			cancel()
 			h.unregisterActiveTransfer(transferID)
 		}()
-		h.runPushFile(ctx, lc, peerID, targetID, name, data, startPercent)
+		h.runPushFile(ctx, lc, peerID, name, data, startPercent, waitForTarget)
 	}()
 }
 
-func (h *Host) runPushFile(ctx context.Context, lc interface {
-	PushFile(context.Context, tailcfg.StableNodeID, int64, string, io.Reader) error
-}, peerID string, targetID tailcfg.StableNodeID, name string, data []byte, startPercent float64) {
+func waitForTaildropTarget(ctx context.Context, lc *local.Client, targetID tailcfg.StableNodeID) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for delay := 100 * time.Millisecond; ; delay = min(2*delay, 2*time.Second) {
+		targets, err := lc.FileTargets(ctx)
+		if err == nil {
+			for _, target := range targets {
+				if target.Node.StableID == targetID {
+					return nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for Taildrop recipient after restart: %w", ctx.Err())
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (h *Host) runPushFile(ctx context.Context, lc *local.Client, peerID, name string, data []byte, startPercent float64, waitForTarget bool) {
 	size := int64(len(data))
 
 	h.send(Reply{
@@ -254,7 +274,14 @@ func (h *Host) runPushFile(ctx context.Context, lc interface {
 		},
 	}
 
-	err := lc.PushFile(ctx, targetID, size, name, pr)
+	targetID := tailcfg.StableNodeID(peerID)
+	var err error
+	if waitForTarget {
+		err = waitForTaildropTarget(ctx, lc, targetID)
+	}
+	if err == nil {
+		err = lc.PushFile(ctx, targetID, size, name, pr)
+	}
 	if err != nil {
 		h.send(Reply{
 			Cmd: "fileSendProgress",
@@ -298,13 +325,15 @@ func (h *Host) unregisterActiveTransfer(id uint64) {
 	h.activeMu.Unlock()
 }
 
-// cancelTransfers drops partial uploads and cancels active Taildrop requests.
-// It is called whenever a browser profile/session is replaced.
-func (h *Host) cancelTransfers() {
+func (h *Host) discardPendingTransfers() {
 	h.pendingMu.Lock()
 	h.pendingTransfers = nil
 	h.pendingMu.Unlock()
+}
 
+// cancelActiveTransfers stops pushes using the old LocalAPI. Chunks still
+// being assembled can finish on a replacement server for the same profile.
+func (h *Host) cancelActiveTransfers() {
 	h.activeMu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(h.activeTransfers))
 	for _, cancel := range h.activeTransfers {
