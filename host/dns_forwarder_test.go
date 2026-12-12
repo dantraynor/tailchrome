@@ -150,7 +150,11 @@ func TestSplitDNSForwarderDoesNotQueryHostNetwork(t *testing.T) {
 		}
 		// Match LocalAPI QueryDNS: TCP permits full replies, but the
 		// embedded resolver still attempts upstream UDP as well.
-		return dnsResolver.Query(ctx, packet, "tcp", netip.AddrPort{})
+		response, err := dnsResolver.Query(ctx, packet, "tcp", netip.AddrPort{})
+		if err != nil {
+			return nil, err
+		}
+		return response.Bs, nil
 	}
 	ips, err := lookupSplitDNS(ctx, "tcp4", "service.internal.example.com", query)
 	if err != nil {
