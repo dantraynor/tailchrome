@@ -50,12 +50,14 @@ foreach ($name in @('Get-Readiness', 'Get-ConfiguredValues')) {
   Invoke-Expression $definition.Extent.Text
 }
 $script:fixtureNisEnabled = $true
+$script:fixtureEngineVersion = '1.1.26110.10'
 # Load the service-controller enum before mocking Get-Service on PowerShell 5.1.
 Microsoft.PowerShell.Management\Get-Service -Name EventLog | Out-Null
 function Get-Service { [pscustomobject]@{ Status = [System.ServiceProcess.ServiceControllerStatus]::Running } }
 function Get-MpComputerStatus {
   [pscustomobject]@{
     AMRunningMode = 'Normal'; AMServiceEnabled = $true; AntivirusEnabled = $true
+    AMEngineVersion = $script:fixtureEngineVersion; AntivirusSignatureVersion = '1.467.3.0'
     RealTimeProtectionEnabled = $true; BehaviorMonitorEnabled = $true
     IoavProtectionEnabled = $true; OnAccessProtectionEnabled = $true
     NISEnabled = $script:fixtureNisEnabled
@@ -75,6 +77,10 @@ function Get-MpPreference {
 }
 if (-not (Get-Readiness).Ready) { throw 'Active NIS with the absent legacy preference was rejected.' }
 Write-Output 'PASS: active network inspection with absent legacy preference'
+$script:fixtureEngineVersion = '0.0.0.0'
+if ((Get-Readiness).Ready) { throw 'An unloaded engine was accepted.' }
+Write-Output 'PASS: rejects unloaded engine even with fresh signatures'
+$script:fixtureEngineVersion = '1.1.26110.10'
 $script:fixtureNisEnabled = $false
 if ((Get-Readiness).Ready) { throw 'Disabled network inspection was accepted.' }
 Write-Output 'PASS: rejects disabled network inspection'
@@ -123,29 +129,63 @@ Invoke-Expression $definition.Extent.Text
 function Update-MpSignature {
   param($UpdateSource, $ErrorAction)
   $script:updateCalls.Add($UpdateSource)
-  if ($script:updateScenario -eq 'first-throws' -and $UpdateSource -eq 'MicrosoftUpdateServer') {
+  if ($script:updateScenario -in 'first-throws', 'restarting', 'stopped' -and
+      $UpdateSource -eq 'MicrosoftUpdateServer') {
     throw 'Fixture source failure'
   }
+  if ($script:updateScenario -eq 'restarting' -and $script:polls -lt 4) {
+    throw 'Fallback attempted before the engine recovered.'
+  }
+}
+function Start-Sleep {
+  param($Seconds)
+  $script:sleeps++
+  if ($script:sleeps -gt 3) { throw 'Excessive wait for fixture recovery.' }
 }
 function Get-MpComputerStatus {
+  $script:polls++
+  if ($script:updateScenario -eq 'restarting' -and $script:polls -eq 1) {
+    throw 'The remote procedure call failed.'
+  }
+  $stopped = $script:updateScenario -eq 'stopped' -or
+    ($script:updateScenario -eq 'restarting' -and $script:polls -eq 2)
+  $noEngine = $stopped -or ($script:updateScenario -eq 'restarting' -and $script:polls -eq 3)
   $fresh = $script:updateScenario -eq 'first-fresh' -or
     ($script:updateScenario -ne 'both-stale' -and $script:updateCalls[-1] -eq 'MMPC')
   [pscustomobject]@{
+    AMServiceEnabled = -not $stopped
+    AMRunningMode = $(if ($stopped) { 'Not running' } else { 'Normal' })
+    AMEngineVersion = $(if ($noEngine) { '0.0.0.0' } else { '1.1.26110.10' })
+    AntivirusSignatureVersion = $(if ($script:updateScenario -eq 'missing-version') { '' } else { '1.467.3.0' })
     AntivirusSignatureLastUpdated = (Get-Date).AddDays($(if ($fresh) { 0 } else { -100 }))
-    AntivirusSignatureAge = $(if ($fresh) { 0 } else { 100 })
+    AntivirusSignatureAge = $(if ($script:updateScenario -eq 'missing-age') { $null } elseif ($fresh) { 0 } else { 100 })
   }
 }
-foreach ($scenario in @('first-fresh', 'first-stale', 'first-throws', 'both-stale')) {
+foreach ($scenario in @(
+  'first-fresh', 'first-stale', 'first-throws', 'both-stale', 'restarting', 'stopped',
+  'missing-version', 'missing-age'
+)) {
   $script:updateScenario = $scenario
   $script:updateCalls = [System.Collections.Generic.List[string]]::new()
-  if ($scenario -eq 'both-stale') {
+  $script:polls = 0
+  $script:sleeps = 0
+  if ($scenario -eq 'stopped') {
+    $rejected = $false
+    try { Update-DefenderSecurityIntelligence -RecoveryTimeoutSeconds 0 | Out-Null } catch {
+      if ($_.Exception.Message -notlike '*Fixture source failure*Defender engine did not recover*') { throw }
+      $rejected = $true
+    }
+    if (-not $rejected -or ($script:updateCalls -join ',') -ne 'MicrosoftUpdateServer') {
+      throw 'An unavailable Defender engine must block the fallback.'
+    }
+  } elseif ($scenario -in 'both-stale', 'missing-version', 'missing-age') {
     $rejected = $false
     try { Update-DefenderSecurityIntelligence | Out-Null } catch {
       if ($_.Exception.Message -notlike 'Defender security intelligence update failed:*') { throw }
       $rejected = $true
     }
     if (-not $rejected -or ($script:updateCalls -join ',') -ne 'MicrosoftUpdateServer,MMPC') {
-      throw 'Stale definitions from both sources were not rejected.'
+      throw "Invalid definitions were not rejected for $scenario."
     }
   } else {
     $source = Update-DefenderSecurityIntelligence
@@ -155,5 +195,7 @@ foreach ($scenario in @('first-fresh', 'first-stale', 'first-throws', 'both-stal
       throw "Incorrect update fallback for $scenario."
     }
   }
+  $expectedSleeps = if ($scenario -eq 'restarting') { 3 } else { 0 }
+  if ($script:sleeps -ne $expectedSleeps) { throw "Unexpected wait for $scenario." }
   Write-Output "PASS: security intelligence update $scenario"
 }

@@ -21,6 +21,7 @@ export async function run({ openPopup, nativeHost, control }) {
     await waitForPopup(page);
     // A fresh profile defaults to disconnected. Explicitly connect before
     // asserting routing, then wait for Chrome's asynchronous settings apply.
+    await expectText(page, "Tailscale is not connected");
     await clickHeaderToggle(page);
     await waitForRequest(nativeHost, "up");
     await expectText(page, "example.ts.net");

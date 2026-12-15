@@ -35,7 +35,9 @@ Tailchrome uses a lightweight native helper app that runs a full Tailscale node 
 3. Log in to your Tailscale account
 4. Toggle the switch to connect
 
-**Privacy:** Tailchrome communicates only with your coordination server (Tailscale's by default, or a custom one you configure) and your tailnet peers. No data is sent to third parties. The extension requires the "proxy" permission to route browser traffic and "nativeMessaging" to communicate with the helper app. The optional "privacy" permission is requested when you first select an exit node and is used only to keep WebRTC from bypassing it.
+**Privacy:** The helper connects to your coordination server and tailnet peers. By default, its built-in Tailscale client sends diagnostic logs and client metrics to Tailscale at `log.tailscale.com`, even when you use a custom coordination server.
+
+**Permissions:** The extension requires the "proxy" permission to route browser traffic and "nativeMessaging" to communicate with the helper app. The optional "privacy" permission is requested when you first select an exit node and is used only to keep WebRTC from bypassing it.
 
 ### Category
 Productivity
@@ -72,6 +74,8 @@ Install the extension, download the helper installer, and log in. The helper app
 
 **How it works:**
 A native messaging host runs locally and manages Tailscale connections per profile. Only Firefox traffic is routed through your tailnet. Your system networking is never modified.
+
+**Privacy:** The helper connects to your coordination server and tailnet peers. By default, its built-in Tailscale client sends diagnostic logs and client metrics to Tailscale at `log.tailscale.com`, even when you use a custom coordination server.
 
 **Exit node limits:** Private windows are routed only if you allow the extension to run in Private Windows. WebRTC can reveal your real IP address unless you grant the optional permission Tailchrome requests when you first select an exit node. Tailchrome warns you in both cases. Firefox's own background services (updates, Safe Browsing, sign-in) are outside any extension's control and may not use the exit node.
 

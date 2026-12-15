@@ -71,9 +71,12 @@ Azure credits alone do not establish that eligibility.
    test file. Use it only on a dedicated validation machine.
    Azure Run Command starts in Windows PowerShell 5.1; invoke the installed
    `C:\Program Files\PowerShell\7\pwsh.exe` explicitly for initialization.
-   A successful update command alone is insufficient: the initializer verifies
-   signature freshness and tries Microsoft's MMPC source if Windows Update
-   returns without refreshing stale definitions.
+   The initializer verifies the signature version, timestamp and age after
+   each update. If Windows Update fails or leaves stale definitions, the
+   initializer waits up to 90 seconds by default for the Defender service
+   and engine to recover before trying Microsoft's MMPC source. If the engine
+   stays down or neither source provides current definitions, validation stops
+   before the candidate scan.
 2. Download the exact published artifact and `SHA256SUMS.txt` from the same
    pinned release. Keep a verified original outside the VM for submission;
    Defender may quarantine its local copy. Record the release tag and expected

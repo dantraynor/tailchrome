@@ -15,6 +15,7 @@ HEADLESS=false pnpm e2e     # Visible local browser
 pnpm e2e --grep=proxy       # Filter case names
 pnpm e2e:firefox --grep=cross-extension-proxy-auth  # Firefox HTTPS proxy auth
 pnpm e2e:proxy-auth:chrome  # Chrome HTTPS proxy auth and helper restart
+pnpm e2e:worker-recovery:chrome  # Chrome worker loss with the popup closed
 ```
 
 The default suite is `smoke`; pass `--suite=full` for the complete scenario set. Browser selection accepts `--browser=chrome`, `--browser=firefox`, `--chrome`, or `--firefox`.
@@ -27,6 +28,7 @@ root. Use the matching browser for each artifact:
 
 ```bash
 E2E_EXTENSION_DIR=.context/candidate/chrome pnpm e2e:full:chrome
+E2E_EXTENSION_DIR=.context/candidate/chrome node scripts/e2e/chrome-worker-recovery.mjs
 E2E_EXTENSION_DIR=.context/candidate/firefox pnpm e2e:full:firefox
 ```
 
@@ -102,4 +104,6 @@ Scenarios run sequentially because extension builds and temporary browser state 
 
 ## CI
 
-Pull requests run `pnpm e2e:chrome`, which currently includes the Chrome smoke scenarios, plus the standalone Chrome cross-extension HTTPS test. The Firefox review job runs the cross-extension HTTPS scenario against its packaged build. The full cross-browser suite remains available for release or focused local verification. When a case fails, the runner prints the native request log and the retained artifact path when artifact retention is enabled.
+Chrome CI runs the smoke scenarios and standalone tests for cross-extension HTTPS and worker recovery. The recovery test closes the popup and stops the worker. It checks that a new worker restores the running intent and authenticates the proxy before the first navigation. It also verifies that a manual disconnect survives a second worker restart.
+
+The Firefox review job runs the cross-extension HTTPS scenario against its packaged build. The full cross-browser suite remains available for release or focused local verification. When a case fails, the runner prints the native request log and the retained artifact path when artifact retention is enabled.

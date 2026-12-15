@@ -226,6 +226,9 @@ function Get-Readiness {
   if (-not [bool]$Status.AMServiceEnabled) {
     $Problems.Add("Defender antimalware service is not enabled.")
   }
+  if ([string]::IsNullOrWhiteSpace($Status.AMEngineVersion) -or $Status.AMEngineVersion -eq "0.0.0.0") {
+    $Problems.Add("Defender has no loaded antimalware engine.")
+  }
   if (-not [bool]$Status.AntivirusEnabled) {
     $Problems.Add("Defender antivirus is not enabled.")
   }
@@ -282,8 +285,9 @@ function Get-Readiness {
   if ([bool]$Preference.SignatureDisableUpdateOnStartupWithoutEngine) {
     $Problems.Add("Definition updates without a loaded engine are disabled.")
   }
-  if ($null -eq $Status.AntivirusSignatureLastUpdated) {
-    $Problems.Add("Defender has no antivirus signature update timestamp.")
+  if ([string]::IsNullOrWhiteSpace($Status.AntivirusSignatureVersion) -or
+      $null -eq $Status.AntivirusSignatureLastUpdated -or $null -eq $Status.AntivirusSignatureAge) {
+    $Problems.Add("Defender antivirus signature metadata is incomplete.")
   } elseif ([int]$Status.AntivirusSignatureAge -gt 1) {
     $Problems.Add("Defender antivirus signatures are more than one day old.")
   }
@@ -324,17 +328,43 @@ function Assert-DefenderActiveModePolicy {
 }
 
 function Update-DefenderSecurityIntelligence {
+  param([int]$RecoveryTimeoutSeconds = 90)
+
   $UpdateFailures = [System.Collections.Generic.List[string]]::new()
   foreach ($Source in @("MicrosoftUpdateServer", "MMPC")) {
     try {
+      if ($Source -eq "MMPC") {
+        # Both sources use the local Defender service. An interrupted update
+        # can leave it temporarily unreachable or running without an engine.
+        $Deadline = [DateTime]::UtcNow.AddSeconds($RecoveryTimeoutSeconds)
+        while ($true) {
+          try {
+            $Status = Get-MpComputerStatus -ErrorAction Stop
+            $Engine = [string]$Status.AMEngineVersion
+            if ($Status.AMServiceEnabled -and $Status.AMRunningMode -ceq "Normal" -and
+                -not [string]::IsNullOrWhiteSpace($Engine) -and $Engine -ne "0.0.0.0") {
+              break
+            }
+            $LastState = "mode=$($Status.AMRunningMode), engine=$Engine"
+          } catch {
+            $LastState = $_.Exception.Message
+          }
+          if ([DateTime]::UtcNow -ge $Deadline) {
+            throw "Defender engine did not recover before fallback ($LastState)."
+          }
+          Start-Sleep -Seconds 2
+        }
+      }
       Write-Host "Updating Defender security intelligence from $Source..."
       Update-MpSignature -UpdateSource $Source -ErrorAction Stop | Out-Null
-      $Status = Get-MpComputerStatus
+      $Status = Get-MpComputerStatus -ErrorAction Stop
       # Windows Update can return successfully without updating old definitions.
       # Verify freshness before accepting that source or skipping the fallback.
-      if ($null -eq $Status.AntivirusSignatureLastUpdated -or
+      if ([string]::IsNullOrWhiteSpace($Status.AntivirusSignatureVersion) -or
+          $null -eq $Status.AntivirusSignatureLastUpdated -or
+          $null -eq $Status.AntivirusSignatureAge -or
           [int]$Status.AntivirusSignatureAge -gt 1) {
-        throw "Signature timestamp is missing or antivirus signatures remain more than one day old."
+        throw "Antivirus signature metadata is incomplete or signatures remain more than one day old."
       }
       return $Source
     } catch {
@@ -370,7 +400,7 @@ $RequiredPreferences = @{
 Set-MpPreference @RequiredPreferences
 Remove-ScanExclusions
 
-$Source = Update-DefenderSecurityIntelligence
+$Source = Update-DefenderSecurityIntelligence -RecoveryTimeoutSeconds $ReadinessTimeoutSeconds
 
 $MpCmdRunPath = Get-MpCmdRunPath
 $MapsResult = Invoke-MpCmdRun `

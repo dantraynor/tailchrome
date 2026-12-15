@@ -19,11 +19,15 @@ export const cases = [
       try {
         await waitForPopup(page);
         await expectText(page, "Log In");
-        const targetPromise = browser.waitForTarget((target) =>
-          target.url().startsWith("https://login.tailscale.com/a/test"),
-        );
-        await page.click(".btn-primary");
-        await targetPromise;
+        await Promise.all([
+          browser.waitForTarget((target) =>
+            target.url().startsWith("https://login.tailscale.com/a/test"),
+          ),
+          page
+            .locator(".btn-primary")
+            .filter((button) => button.textContent === "Log In")
+            .click(),
+        ]);
       } finally {
         await page.close();
       }

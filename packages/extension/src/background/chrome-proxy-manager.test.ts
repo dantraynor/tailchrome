@@ -48,6 +48,27 @@ describe("ChromeProxyManager", () => {
   });
 
   describe("apply", () => {
+    it("requests a worker wake only while authenticated routing is active", async () => {
+      const wake = vi.fn();
+      const manager = new ChromeProxyManager(wake);
+      manager.apply(baseState());
+      expect(wake).not.toHaveBeenCalledWith(true);
+
+      const session = { port: 1055, username: "fixture", password: "fixture-credential-".repeat(3) };
+      manager.setProxySession(session);
+      manager.apply(baseState());
+      expect(wake).toHaveBeenLastCalledWith(false);
+      await vi.waitFor(() => expect(wake).toHaveBeenLastCalledWith(true));
+      manager.setProxySession(null);
+      expect(wake).toHaveBeenLastCalledWith(false);
+
+      manager.setProxySession(session);
+      manager.apply(baseState());
+      await vi.waitFor(() => expect(wake).toHaveBeenLastCalledWith(true));
+      manager.apply(baseState({ backendState: "Stopped" }));
+      expect(wake).toHaveBeenLastCalledWith(false);
+    });
+
     it("blocks the protected policy without a matching authenticated session", async () => {
       pm.setProxySession(null);
       const report = vi.fn();
@@ -627,6 +648,19 @@ describe("ChromeProxyManager", () => {
     expect(report).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: "conflicted" }),
     );
+  });
+
+  it("cancels the routing wake when Chrome reports another proxy owner", async () => {
+    const listen = vi.spyOn(chrome.proxy.settings.onChange, "addListener");
+    const wake = vi.fn();
+    const manager = new ChromeProxyManager(wake);
+    manager.setProxySession({ port: 1055, username: "fixture", password: "fixture-credential-".repeat(3) });
+    manager.apply(baseState());
+    await vi.waitFor(() => expect(wake).toHaveBeenLastCalledWith(true));
+
+    const changed = listen.mock.calls[0]![0];
+    changed({ levelOfControl: "controlled_by_other_extensions", value: { mode: "direct" } });
+    expect(wake).toHaveBeenLastCalledWith(false);
   });
 
   describe("request-level CONNECT errors", () => {
