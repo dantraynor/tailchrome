@@ -286,7 +286,7 @@ The shared package contains all the platform-agnostic logic. The extension packa
 | `domain-split.ts` | Split-tunneling config storage and normalization |
 | `auto-connect.ts` | Auto-connect preference, per-session handled flag, and session connection intent (`wantRunning` init hint) |
 | `timer-service.ts` | Browser-neutral timer interface and native-timer implementation |
-| `chrome-alarm-timer-service.ts` | Chrome alarm-backed one-shot timers that survive MV3 worker suspension |
+| `chrome-alarm-timer-service.ts` | Chrome alarm-backed one-shot timers and a periodic wake while routing is active |
 | `startup-wake.ts` | Synchronous browser-start wake listener registration |
 | `ui-surface.ts` | Popup/side-panel preference storage and browser-specific toolbar behavior |
 
@@ -716,8 +716,8 @@ guidance if the helper fails or does not confirm within 20 seconds.
 | ----------------- | ----------------------------------------------------- | -------------------------------------------- |
 | Manifest version  | V3                                                    | V3                                           |
 | Proxy mechanism   | `chrome.proxy.settings` (PAC script)                  | `browser.proxy.onRequest` (listener)         |
-| Background type   | Service worker (persistent with keepalive)            | Event page (suspended aggressively)          |
-| Keepalive         | Native interval; one-shot reconnects also use a durable `chrome.alarms` backup | `browser.alarms` every 25s |
+| Background type   | Manifest V3 service worker                            | Event page (suspended aggressively)          |
+| Keepalive         | Native ping every 25s, alarm-backed reconnects and a 30s wake while routing is active | `browser.alarms` every 25s |
 | State persistence | Sanitized local routing snapshot, session intent, and alarm-backed reconnect | Same routing snapshot and session intent; proxy listener starts blocked on wake |
 | Native host ID    | `com.tailscale.browserext.chrome`                     | `com.tailscale.browserext.firefox`           |
 | Permissions       | `proxy`, `storage`, `nativeMessaging`, `contextMenus`, `alarms`, `sidePanel`; optional `privacy` | Same except `sidePanel`                     |
@@ -1200,6 +1200,7 @@ pnpm test:homebrew     # Run Homebrew updater tests
 pnpm e2e:chrome        # Puppeteer end-to-end suite (Chrome)
 pnpm e2e:firefox       # Puppeteer end-to-end suite (Firefox)
 pnpm e2e:full          # Full Puppeteer suite, both browsers
+pnpm e2e:worker-recovery:chrome  # Stop the worker and verify recovery before browsing
 cd host && go test ./... # Native host Go tests
 ```
 
@@ -1229,7 +1230,7 @@ The Puppeteer harness lives in `scripts/e2e/`; see [puppeteer-testing-suite.md](
 | `storage`                      | Persist profileId, exit node, custom URLs |
 | `nativeMessaging`              | Communicate with native host              |
 | `contextMenus`                 | Right-click "Send page URL" menu          |
-| `alarms`                       | Firefox keepalive and Chrome suspension-safe reconnect timeout |
+| `alarms`                       | Firefox keepalive, Chrome reconnect timeouts and active routing wake |
 | `sidePanel`                    | Chrome toolbar integration for the optional docked UI |
 | `privacy` (optional)           | Stop WebRTC from sending UDP around the proxy while an exit node is selected. Requested when an exit node is first selected, never at install or update |
 | `<all_urls>` (host permission) | Proxy interception for all URLs           |
@@ -1315,6 +1316,11 @@ a signing failure. See
 - The browser's own background services (updates, Safe Browsing, sign-in) are outside any extension's control and may not use the proxy
 - The proxy binds to `127.0.0.1` only (not exposed to the network)
 - Suspending Chrome's MV3 worker does not clear Tailchrome's mandatory PAC.
+  While authenticated routing is active, a repeating Chrome alarm requests
+  a wake every 30 seconds. If Chrome stopped the worker and its native port,
+  startup restores the current session's connection decision. Chrome may
+  delay alarms, and protected requests can fail until the helper is ready.
+  An alarm leaves an existing connection alone.
   Chrome removes its proxy setting only when Tailchrome's effective policy
   becomes `direct`, immediately for an explicit routing release or after a
   requested disconnect is confirmed. Firefox keeps its `proxy.onRequest`

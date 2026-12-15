@@ -10,13 +10,11 @@ export function startChromeBackground(): void {
   // runs auto-connect without waiting for the popup (#90).
   registerStartupWakeListener();
 
+  const timerService = new ChromeAlarmTimerService();
   const background = initBackground(
-    new ChromeProxyManager(),
+    new ChromeProxyManager((active) => void timerService.setRoutingWake(active)),
     CHROME_NATIVE_HOST_ID,
-    {
-      browserKind: "chrome",
-      timerService: new ChromeAlarmTimerService(),
-    },
+    { browserKind: "chrome", timerService },
   );
   void background.rehydrateHelperRetries().catch((err) => {
     console.warn(
@@ -24,5 +22,4 @@ export function startChromeBackground(): void {
       sanitizeDiagnosticMessage(err) ?? "unknown error",
     );
   });
-
 }

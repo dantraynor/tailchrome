@@ -26,7 +26,7 @@ describe("startChromeBackground", () => {
   let onSuspendAddListener: ReturnType<typeof vi.fn>;
   let suspendListener: (() => void) | null;
   let proxyManagerInstance: { clear: ReturnType<typeof vi.fn> };
-  let timerServiceInstance: Record<string, never>;
+  let timerServiceInstance: { setRoutingWake: ReturnType<typeof vi.fn> };
   let rehydrateHelperRetries: ReturnType<typeof vi.fn>;
 
   const runtime = (
@@ -55,7 +55,7 @@ describe("startChromeBackground", () => {
       sendKeepalive: vi.fn(),
       rehydrateHelperRetries,
     }));
-    timerServiceInstance = {};
+    timerServiceInstance = { setRoutingWake: vi.fn() };
     mocks.ChromeAlarmTimerService.mockReset();
     mocks.ChromeAlarmTimerService.mockImplementation(function () {
       return timerServiceInstance;
@@ -91,6 +91,16 @@ describe("startChromeBackground", () => {
     expect(onSuspendAddListener).not.toHaveBeenCalled();
     suspendListener?.();
     expect(proxyManagerInstance.clear).not.toHaveBeenCalled();
+  });
+
+  it("binds the routing wake to the session without forcing a native reconnect", () => {
+    startChromeBackground();
+
+    const setRoutingWake = mocks.ChromeProxyManager.mock.calls[0]![0];
+    setRoutingWake(true);
+    setRoutingWake(false);
+    expect(timerServiceInstance.setRoutingWake.mock.calls).toEqual([[true], [false]]);
+    expect(mocks.initBackground.mock.results[0]!.value.reconnect).not.toHaveBeenCalled();
   });
 
   it("rehydrates a pending helper retry during MV3 startup", () => {

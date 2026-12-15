@@ -96,6 +96,8 @@ jobs:
           pnpm e2e:chrome 2>&1 | tee "$TMPDIR/output.log"
       - name: Verify cross-extension HTTPS proxy authentication
         run: node scripts/e2e/chrome-proxy-auth.mjs
+      - name: Verify routing recovery after Chrome stops the worker
+        run: node scripts/e2e/chrome-worker-recovery.mjs
       - name: Preserve failed Chrome E2E artifacts
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

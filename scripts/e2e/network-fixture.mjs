@@ -42,6 +42,7 @@ function listen(server) {
 // fixture's origin is accepted as a proxy destination.
 export async function createRoutingNetwork({ tls, probeStatus = 204 } = {}) {
   const hits = [];
+  let armCount = 0;
   const sockets = new Set();
   const forwardedPorts = new Set();
   const track = (socket) => {
@@ -89,6 +90,7 @@ export async function createRoutingNetwork({ tls, probeStatus = 204 } = {}) {
     let url;
     try { url = new URL(req.url); } catch { res.writeHead(400).end(); return; }
     if (req.method === "HEAD" && url.hostname === "tailchrome-proxy-auth.invalid") {
+      if (url.searchParams.has("arm")) armCount++;
       res.writeHead(probeStatus, { "Cache-Control": "no-store" }).end();
       return;
     }
@@ -172,6 +174,7 @@ export async function createRoutingNetwork({ tls, probeStatus = 204 } = {}) {
   const proxyPort = await listen(proxy);
   return {
     baseURL, proxyPort, hits,
+    get armCount() { return armCount; },
     async close() {
       for (const socket of sockets) socket.destroy();
       await Promise.all([origin, proxy].map((server) => new Promise((resolve) => server.close(resolve))));

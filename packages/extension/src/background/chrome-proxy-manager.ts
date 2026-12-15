@@ -86,7 +86,7 @@ export class ChromeProxyManager {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private retryDelay = INITIAL_PROBE_RETRY_MS;
 
-  constructor() {
+  constructor(private readonly setRoutingWake?: (active: boolean) => void) {
     chrome.proxy.settings.onChange.addListener((details) => {
       // Chrome includes this field on private events, even when the private
       // profile changes back to inheriting the regular setting.
@@ -101,6 +101,7 @@ export class ChromeProxyManager {
         details.levelOfControl === "not_controllable"
       ) {
         this.appliedKey = "";
+        this.syncSession();
         this.report({
           status: "conflicted",
           message:
@@ -285,6 +286,7 @@ export class ChromeProxyManager {
   // refresh for PAC instances Chrome rebuilds, and the private-window routes.
   private syncSession(): void {
     const routed = this.routed();
+    this.setRoutingWake?.(routed);
     if (!routed) {
       clearTimeout(this.rearmTimer);
       this.rearmTimer = undefined;

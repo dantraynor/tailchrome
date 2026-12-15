@@ -1,6 +1,8 @@
 import { DefaultTimerService, type TimerService } from "./timer-service";
+import { sanitizeDiagnosticMessage } from "../helper-diagnostics";
 
 const ALARM_PREFIX = "tailchrome-timer:";
+const ROUTING_WAKE_ALARM = "tailchrome-routing-wake";
 
 /**
  * Uses a browser alarm as a durable backup for one-shot timers. The native
@@ -10,12 +12,33 @@ const ALARM_PREFIX = "tailchrome-timer:";
 export class ChromeAlarmTimerService implements TimerService {
   private readonly fallback = new DefaultTimerService();
   private readonly timeouts = new Map<string, () => void>();
+  private routingWakeEnabled: boolean | undefined;
 
   constructor() {
     chrome.alarms.onAlarm.addListener((alarm) => {
+      // A routing wake needs no callback. Loading the worker restores the
+      // session intent and native port. Leave a healthy connection alone.
       if (!alarm.name.startsWith(ALARM_PREFIX)) return;
       this.fire(alarm.name.slice(ALARM_PREFIX.length));
     });
+  }
+
+  // Worker termination can take the native port and its JS timers with it
+  // before onDisconnect gets a chance to schedule a reconnect. Keep a
+  // browser-owned wake while routing, without resetting it on every PAC refresh.
+  async setRoutingWake(active: boolean): Promise<void> {
+    if (this.routingWakeEnabled === active) return;
+    this.routingWakeEnabled = active;
+    try {
+      if (active) {
+        await chrome.alarms.create(ROUTING_WAKE_ALARM, { periodInMinutes: 0.5 });
+      } else {
+        await chrome.alarms.clear(ROUTING_WAKE_ALARM);
+      }
+    } catch (err) {
+      if (this.routingWakeEnabled === active) this.routingWakeEnabled = undefined;
+      console.warn("[Chrome] Could not update routing alarm:", sanitizeDiagnosticMessage(err));
+    }
   }
 
   setInterval(name: string, callback: () => void, intervalMs: number): void {
