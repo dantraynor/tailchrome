@@ -1,10 +1,10 @@
 # Tailchrome Privacy Policy
 
-Last updated: 2026-12-02
+Last updated: 2026-12-15
 
 ## Summary
 
-Tailchrome does not include analytics, advertising trackers, or data brokers. The extension does transmit user data when it is necessary to connect the browser to the user's Tailscale network through the local native helper.
+Tailchrome uses a local helper to connect your browser to your tailnet. The helper's built-in Tailscale client sends diagnostic logs and client metrics to Tailscale by default. Tailchrome does not include product analytics, advertising trackers or data brokers.
 
 ## Data Stored In The Browser
 
@@ -36,11 +36,14 @@ Depending on the features the user enables, Tailchrome may transmit:
 - Device and network metadata required to discover peers, MagicDNS names, subnet routes, and exit nodes.
 - User-initiated file contents when the user sends a file with Taildrop.
 
-Tailchrome sends this data only to:
+The local native helper communicates with the user's tailnet, the configured
+coordination server (Tailscale by default) and the sites or services the user
+chooses to access through Tailchrome.
 
-- the local native helper on the same machine,
-- the user's tailnet and configured coordination plane (Tailscale by default), and
-- the sites or services the user chooses to access through Tailchrome.
+By default, the helper's built-in Tailscale client also sends diagnostic logs
+and client metrics to Tailscale at `log.tailscale.com`. These uploads are
+independent of your choice of coordination server, including Headscale.
+They are separate from the local reports you can copy or export in Tailchrome.
 
 For information about how Tailscale handles data, see the
 [Tailscale Privacy Policy](https://tailscale.com/privacy-policy).

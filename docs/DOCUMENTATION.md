@@ -1381,14 +1381,14 @@ When enabled, Tailchrome transmits:
 - Device and network metadata for peer discovery
 - User-initiated file contents for Taildrop transfers
 
-Data is sent only to: the local native host, the user's tailnet and configured coordination plane (Tailscale by default), and sites the user accesses through Tailchrome.
+The local native host communicates with the user's tailnet, the configured coordination server (Tailscale by default) and the sites the user accesses through Tailchrome. Its built-in Tailscale client also sends diagnostic logs and client metrics to Tailscale at `log.tailscale.com` by default, even with a custom coordination server.
 
 ### Data NOT Collected
 
-Tailchrome does not include analytics, crash telemetry, advertising identifiers, or marketing data.
+Tailchrome does not send product analytics, crash telemetry, advertising identifiers or marketing data to the developer.
 
-Helper activation diagnostics do not change that promise. A report is
-generated only after the user clicks **Copy diagnostic report** or **Export
+The extension's local helper activation report is separate from the Tailscale
+client's logs. It is generated only after the user clicks **Copy diagnostic report** or **Export
 diagnostic report** and remains local until the user chooses to paste or share
 the copied/exported file. The allowlist excludes tailnet/account identity,
 profile and peer data, browsing history and URLs, login/authentication data,

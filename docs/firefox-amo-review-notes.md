@@ -65,6 +65,8 @@ The Firefox manifest declares conservative required categories:
 
 Tailchrome does not include analytics or advertising trackers. These categories are declared because the extension proxies tailnet-bound browsing data through the local helper and onto the user's tailnet when the user has enabled the extension.
 
+The helper's built-in Tailscale client also sends diagnostic logs and client metrics to Tailscale at `log.tailscale.com` by default, even with a custom coordination server. See the [privacy policy](privacy-policy.md).
+
 ## Reviewer Test Notes
 
 The extension requires the separate native helper to demonstrate full functionality. Reviewer steps:
