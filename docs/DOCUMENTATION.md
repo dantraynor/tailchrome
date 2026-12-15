@@ -2,7 +2,7 @@
 
 Tailscale in the browser without changing system VPN settings. For a short overview and install links, see the [project README](../README.md).
 
-**Version:** 0.1.15 (extension and native host) | Manifest V3
+**Version:** 0.2.0 (extension and native host) | Manifest V3
 **Browsers:** Chrome, Firefox, and Chromium-family browsers with the same Chrome Web Store build (Brave, Edge, Vivaldi, Opera; Arc on macOS)
 **Platforms:** macOS (amd64, arm64), Linux (amd64 packages; amd64/arm64 raw helpers), Windows (amd64 MSI; amd64/arm64 raw helpers). Chrome and Firefox Flatpak are separate Linux install paths ([Chrome](helper-installation.md#chrome-flatpak), [Firefox](helper-installation.md#firefox-flatpak))
 **License:** MIT
