@@ -52,6 +52,7 @@ export const cases = [
       const page = await openPopup();
       try {
         await waitForPopup(page);
+        await expectText(page, "Tailscale is not connected");
         nativeHost.clearRequests();
         await clickHeaderToggle(page);
         await waitForRequest(nativeHost, "up");
