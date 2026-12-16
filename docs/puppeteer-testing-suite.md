@@ -102,8 +102,22 @@ An array provides sequential replies for repeated commands. Every request is sti
 
 Scenarios run sequentially because extension builds and temporary browser state are shared at the suite level. Each case receives its own extension copy, browser profile, mock server, and request log. Temporary artifacts are removed after the case; set `KEEP_E2E_ARTIFACTS=true` to retain a failing case's directory.
 
+## Repeating a Chrome recovery test on a desktop
+
+Use a fresh test profile for each build when possible. If the test needs a saved
+profile, reload the unpacked extension from `chrome://extensions` after replacing
+files. Restarting Chrome alone can leave the previous service worker registered.
+Before timing recovery, verify the active worker script against the candidate's
+`background.js` and check the native helper separately. The helper version in
+the popup cannot identify the running script.
+
+Close the popup and any attached debugger before the idle or worker-stop
+interval. Use a new URL for the first navigation and check that the peer
+received it exactly once. Preserve any first failure even if a later request
+succeeds.
+
 ## CI
 
-Chrome CI runs the smoke scenarios and standalone tests for cross-extension HTTPS and worker recovery. The recovery test closes the popup and stops the worker. It checks that a new worker restores the running intent and authenticates the proxy before the first navigation. It also verifies that a manual disconnect survives a second worker restart.
+Chrome CI runs the smoke scenarios and standalone tests for cross-extension HTTPS and worker recovery. The recovery test closes the popup, verifies a proxied page and stops the worker. It stops the replacement while it waits for a delayed helper reply, then tests another stop after recovery. Only the local test servers observe recovery. In each case the first new navigation must reach the origin exactly once through the authenticated proxy. The test also checks that a manual disconnect removes the wake alarm and survives a further worker restart.
 
 The Firefox review job runs the cross-extension HTTPS scenario against its packaged build. The full cross-browser suite remains available for release or focused local verification. When a case fails, the runner prints the native request log and the retained artifact path when artifact retention is enabled.

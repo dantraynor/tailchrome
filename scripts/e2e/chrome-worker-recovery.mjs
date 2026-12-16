@@ -14,6 +14,7 @@ const status = makeRunningState({ dnsRoutes: ["tailchrome.test"] });
 const native = createNativeHost("chrome", makeControl({
   proxyPort: network.proxyPort,
   proxyAuth: proxyCredentials,
+  restoreDelayMs: 3_000,
   // Each new port reports Running. The default startup decision corrects
   // this to Stopped. Only a user toggle should establish a running intent.
   status,
@@ -49,17 +50,34 @@ try {
   await expectText(popup, "Browser routing active");
   await popup.close();
   await navigate("/before-worker-stop");
-  native.clearRequests();
-  await stopWorker();
 
   // Observe only the test servers. A popup, navigation or debugger attached
   // to the new worker could itself wake Chrome and mask a missing alarm.
-  const arms = network.armCount;
-  const deadline = Date.now() + 45_000;
-  while (network.armCount === arms && Date.now() < deadline) await sleep(100);
-  assert.ok(network.armCount > arms, "No fresh authenticated PAC activation after worker stop");
-  assert.equal((await waitForRequest(native, "init")).wantRunning, true);
-  await navigate("/first-request-after-worker-stop");
+  const interrupt = async () => {
+    native.clearRequests();
+    await stopWorker();
+    const arms = network.armCount;
+    const deadline = Date.now() + 45_000;
+    const init = await waitForRequest(native, "init", undefined, 45_000);
+    assert.equal(init.wantRunning, true);
+    return { arms, deadline };
+  };
+  const verifyRecovery = async (path) => {
+    const { arms, deadline } = await interrupt();
+    await waitForRequest(native, "get-status", undefined, Math.min(5_000, deadline - Date.now()));
+    while (network.armCount === arms && Date.now() < deadline) await sleep(100);
+    assert.ok(network.armCount > arms && Date.now() <= deadline,
+      "No fresh authenticated PAC activation within 45 seconds of worker stop");
+    await navigate(path);
+  };
+
+  // Lose the replacement while its slow helper is still initializing.
+  await interrupt();
+  await sleep(1_000);
+  assert.ok(!native.readRequests().some(({ msg }) => msg.cmd === "get-status"));
+  await verifyRecovery("/first-request-after-interrupted-recovery");
+  // A fully restored worker must leave the next one a wake alarm too.
+  await verifyRecovery("/first-request-after-worker-stop");
 
   const restored = await openPopup();
   await expectText(restored, "Browser routing active");
@@ -73,7 +91,7 @@ try {
   const reopened = await openPopup();
   assert.equal((await waitForRequest(native, "init")).wantRunning, false);
   await expectText(reopened, "Tailscale is not connected");
-  console.log("PASS: Chrome restored routing before browsing and respected manual disconnect");
+  console.log("PASS: Chrome recovered from interrupted startup and a later worker stop, then respected manual disconnect");
 } finally {
   await browser?.close();
   native.cleanup();
