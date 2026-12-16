@@ -2,7 +2,7 @@
 
 Tailscale in the browser without changing system VPN settings. For a short overview and install links, see the [project README](../README.md).
 
-**Version:** 0.2.0 (extension and native host) | Manifest V3
+**Version:** 0.2.1 (extension and native host) | Manifest V3
 **Browsers:** Chrome, Firefox, and Chromium-family browsers with the same Chrome Web Store build (Brave, Edge, Vivaldi, Opera; Arc on macOS)
 **Platforms:** macOS (amd64, arm64), Linux (amd64 packages; amd64/arm64 raw helpers), Windows (amd64 MSI; amd64/arm64 raw helpers). Chrome and Firefox Flatpak are separate Linux install paths ([Chrome](helper-installation.md#chrome-flatpak), [Firefox](helper-installation.md#firefox-flatpak))
 **License:** MIT
@@ -419,6 +419,18 @@ The proxy uses Tailscale's `proxymux.SplitSOCKSAndHTTP()` to multiplex a single 
 - **Requests to `100.100.100.100`** are routed to the Tailscale web client (`web.Server` in `ManageServerMode`). Proxy authentication is checked first; the web client then enforces its own session, capability and CSRF checks.
 - **HTTPS CONNECT** requests are hijacked for bidirectional tunneling through tsnet.
 
+After sign-in, a helper restart or a peer outage, the first connection to a
+peer waits for a WireGuard handshake. Once a path returns, WireGuard retries
+that handshake only about every five seconds. When every approved
+destination is a Tailscale IP, the whole connection attempt is limited to
+33 seconds, including lookup time. If the first TCP handshake to an address
+times out after 16 seconds, the helper starts one more instead of waiting
+for the next retransmission. It checks the session, routing map and
+preferences again and uses the same IP and port. DNS and initial policy
+checks still have a 15-second limit, as do connections to other
+destinations. An earlier caller deadline takes precedence. The helper never
+replays an HTTP request to recover a connection.
+
 All three proxy paths resolve restricted DNS domains through configured IP nameservers, validating both the nameserver route and returned IPs against the current session's routing policy before dialing. The IPN watcher sends authoritative restricted domains as `dnsRoutes`, retaining `splitDNSDomains` for compatibility; disabling `corpDNS` or removing a route clears the corresponding browser routing. An omitted `dnsRoutes` field indicates that configuration is not yet known and preserves existing protection. See [Split DNS](split-dns.md) for setup and nameserver routing requirements.
 
 The loopback proxy requires a fresh random credential on every helper launch. Chrome uses authenticated HTTP proxying; Firefox uses authenticated SOCKS5. Credentials stay in the background proxy manager and are excluded from popup state, storage, and diagnostics. The helper also validates destinations against its current network map and preferences before dialing. See [SECURITY.md](SECURITY.md#local-proxy-trust-boundary).
@@ -464,9 +476,11 @@ reaches it.
 Chrome saves its proxy configuration across restarts. Each time Chrome loads
 the regular PAC, protected requests start blocked. The worker authenticates the
 current helper and sends an activation request specific to that session. The
-extension reports active routing after the helper responds. The worker repeats
-the request periodically so routing resumes if Chrome rebuilds the PAC after
-a network change.
+extension reports active routing after the helper responds. To handle PAC
+rebuilds after a network change, the worker repeats the activation request
+three seconds after each successful check. If a refresh fails, Tailchrome
+reinstalls the probe-only PAC and repeats authentication. A late response
+from an old session cannot reactivate it.
 
 Private windows have their own PAC instance. When the extension is allowed
 in them, they receive the same routes through the
@@ -497,7 +511,8 @@ not enter their Tailscale password in a proxy authentication dialog. An
 individual tunnel failure does not by itself establish that the proxy settings
 or all protected browsing have failed.
 
-Successful PAC settings are reused until routing changes. Worker suspension preserves the browser settings; reconnecting replaces the helper endpoint after confirmation.
+Worker suspension preserves the browser settings. Reconnecting replaces the
+helper endpoint after confirmation.
 
 ### Firefox: proxy.onRequest
 
@@ -1200,7 +1215,7 @@ pnpm test:homebrew     # Run Homebrew updater tests
 pnpm e2e:chrome        # Puppeteer end-to-end suite (Chrome)
 pnpm e2e:firefox       # Puppeteer end-to-end suite (Firefox)
 pnpm e2e:full          # Full Puppeteer suite, both browsers
-pnpm e2e:worker-recovery:chrome  # Stop the worker and verify recovery before browsing
+pnpm e2e:worker-recovery:chrome  # Interrupt recovery and verify the first fresh request
 cd host && go test ./... # Native host Go tests
 ```
 
@@ -1316,11 +1331,12 @@ a signing failure. See
 - The browser's own background services (updates, Safe Browsing, sign-in) are outside any extension's control and may not use the proxy
 - The proxy binds to `127.0.0.1` only (not exposed to the network)
 - Suspending Chrome's MV3 worker does not clear Tailchrome's mandatory PAC.
-  While authenticated routing is active, a repeating Chrome alarm requests
-  a wake every 30 seconds. If Chrome stopped the worker and its native port,
-  startup restores the current session's connection decision. Chrome may
-  delay alarms, and protected requests can fail until the helper is ready.
-  An alarm leaves an existing connection alone.
+  Authenticated routing starts a repeating Chrome alarm that requests a
+  wake every 30 seconds. A replacement worker keeps that alarm while it
+  restores the session, reconnects to the helper and authenticates the PAC.
+  This lets Chrome recover even if the replacement worker stops mid-startup.
+  Chrome may delay alarms, and protected requests can fail until the helper
+  is ready. An alarm leaves an existing connection alone.
   Chrome removes its proxy setting only when Tailchrome's effective policy
   becomes `direct`, immediately for an explicit routing release or after a
   requested disconnect is confirmed. Firefox keeps its `proxy.onRequest`
