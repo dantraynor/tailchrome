@@ -104,7 +104,10 @@ echo "Writing $PKG_PATH ..."
 # even if macOS finds a bundle with the same CFBundleIdentifier elsewhere
 # (e.g. a developer's repo checkout).
 pkgbuild --analyze --root "$STAGE/pkgroot" "$STAGE/component.plist"
-/usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$STAGE/component.plist"
+# macOS 27 omits the key when it defaults to false. plutil handles both
+# an absent key and the explicit true value from older versions of pkgbuild.
+test "$(plutil -extract 0.RootRelativeBundlePath raw -o - "$STAGE/component.plist")" = "Applications/Tailchrome Helper.app"
+plutil -replace 0.BundleIsRelocatable -bool false "$STAGE/component.plist"
 
 pkgbuild \
   --root "$STAGE/pkgroot" \
