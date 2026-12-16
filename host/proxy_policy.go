@@ -20,6 +20,12 @@ import (
 
 var errProxyDestinationDenied = errors.New("destination is not permitted by the current routing policy")
 
+const (
+	proxyDialTimeout     = 15 * time.Second
+	peerHandshakeTimeout = 16 * time.Second
+	peerDialTimeout      = 33 * time.Second
+)
+
 // These addresses must never become reachable via a broad subnet advertisement.
 var forbiddenProxyRanges = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("127.0.0.0/8"),
@@ -173,7 +179,7 @@ func proxyMagicDNSAddresses(nm *netmap.NetworkMap, hostname string) []netip.Addr
 	return ips
 }
 
-func (h *Host) dialAllowedProxyDestination(ctx context.Context, ts *tsnet.Server, network, address string) (net.Conn, error) {
+func (h *Host) dialAllowedProxyDestination(parent context.Context, ts *tsnet.Server, network, address string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, errProxyDestinationDenied
 	}
@@ -189,7 +195,8 @@ func (h *Host) dialAllowedProxyDestination(ctx context.Context, ts *tsnet.Server
 	if lc == nil || currentServer != ts {
 		return nil, errProxyDestinationDenied
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	started := time.Now()
+	ctx, cancel := context.WithDeadline(parent, started.Add(proxyDialTimeout))
 	defer cancel()
 	prefs, err := lc.GetPrefs(ctx)
 	if err != nil {
@@ -278,8 +285,11 @@ func (h *Host) dialAllowedProxyDestination(ctx context.Context, ts *tsnet.Server
 	if len(destinations) == 0 {
 		return nil, errProxyDestinationDenied
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	dialer := ts.Sys().Dialer.Get()
-	return netx.RaceDial(ctx, destinations, func(ctx context.Context, network, address string) (net.Conn, error) {
+	return dialProxyTargets(parent, started, destinations, func(ctx context.Context, network, address string) (net.Conn, error) {
 		target, err := netip.ParseAddrPort(address)
 		h.sessionMu.RLock()
 		defer h.sessionMu.RUnlock()
@@ -289,12 +299,16 @@ func (h *Host) dialAllowedProxyDestination(ctx context.Context, ts *tsnet.Server
 		if !currentMap || err != nil || h.lc != lc || h.sessionGeneration != generation {
 			return nil, errProxyDestinationDenied
 		}
-		if localAddresses[target.Addr()] {
-			// A staggered attempt may run after LAN access was disabled.
+		local := localAddresses[target.Addr()]
+		if local || tsaddr.IsTailscaleIP(target.Addr()) {
+			// A staggered attempt or a second handshake can outlive a
+			// routing change, even within the same session.
 			currentPrefs, err := lc.GetPrefs(ctx)
 			if err != nil || !sameProxyPrefs(prefs, currentPrefs) {
 				return nil, errProxyDestinationDenied
 			}
+		}
+		if local {
 			var localDialer net.Dialer
 			return localDialer.DialContext(ctx, network, target.String())
 		}
@@ -304,6 +318,38 @@ func (h *Host) dialAllowedProxyDestination(ctx context.Context, ts *tsnet.Server
 			return nil, errProxyDestinationDenied
 		}
 		return dialer.NetstackDialTCP(ctx, target)
+	})
+}
+
+func dialProxyTargets(ctx context.Context, started time.Time, targets []netip.AddrPort, dial netx.DialFunc) (net.Conn, error) {
+	if len(targets) == 0 {
+		return nil, errProxyDestinationDenied
+	}
+	timeout := peerDialTimeout
+	for _, target := range targets {
+		if !tsaddr.IsTailscaleIP(target.Addr()) {
+			timeout = proxyDialTimeout
+			break
+		}
+	}
+	ctx, cancel := context.WithDeadline(ctx, started.Add(timeout))
+	defer cancel()
+	if timeout == proxyDialTimeout {
+		return netx.RaceDial(ctx, targets, dial, 300*time.Millisecond)
+	}
+	return netx.RaceDial(ctx, targets, func(ctx context.Context, network, address string) (net.Conn, error) {
+		// Netstack sends SYNs at roughly 0, 1, 3, 7, 15 and 31 seconds.
+		// If a cold peer misses the first five, restart the handshake once
+		// instead of waiting another 16s. The first dial must have ended,
+		// and the same session and policy checks must pass again. No HTTP
+		// data has been sent, and the original address is never re-resolved.
+		first, stop := context.WithTimeout(ctx, peerHandshakeTimeout)
+		conn, err := dial(first, network, address)
+		stop()
+		if first.Err() != context.DeadlineExceeded || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return conn, err
+		}
+		return dial(ctx, network, address)
 	}, 300*time.Millisecond)
 }
 

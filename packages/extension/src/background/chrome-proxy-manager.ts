@@ -189,6 +189,11 @@ export class ChromeProxyManager {
     }
     const authenticationMissing = !this.auth.hasSession(policy.proxyPort ?? 0);
     const blocked = policy.mode === "blocked" || authenticationMissing;
+    // A saved policy can remain blocked on a fresh browser launch with
+    // auto-connect off. Don't keep waking a stopped or signed-out profile.
+    if (state.backendState === "Stopped" || state.backendState === "NeedsLogin") {
+      this.setRoutingWake?.(false);
+    }
     const port = blocked ? BLOCKED_PROXY_PORT : policy.proxyPort!;
     this.activePort = blocked ? 0 : port;
     this.desiredHealth = blocked
@@ -235,6 +240,7 @@ export class ChromeProxyManager {
   }
 
   clear(): void {
+    this.setRoutingWake?.(false);
     this.resetProbeRetry();
     this.desired = null;
     this.authPending = null;
@@ -246,6 +252,7 @@ export class ChromeProxyManager {
   }
 
   private report(health: RoutingHealth): void {
+    if (health.status === "conflicted") this.setRoutingWake?.(false);
     this.regularHealth = health;
     this.publishHealth();
   }
@@ -286,20 +293,34 @@ export class ChromeProxyManager {
   // refresh for PAC instances Chrome rebuilds, and the private-window routes.
   private syncSession(): void {
     const routed = this.routed();
-    this.setRoutingWake?.(routed);
+    // A replacement worker starts blocked. Preserve the previous worker's
+    // alarm through hydration, native reconnect and PAC authentication so
+    // another interruption cannot strand the browser without a wake.
+    if (routed) this.setRoutingWake?.(true);
     if (!routed) {
       clearTimeout(this.rearmTimer);
       this.rearmTimer = undefined;
     } else if (this.rearmTimer === undefined) {
-      this.rearmTimer = setTimeout(() => {
+      // Keep the timer assigned until the probe settles. A status update
+      // during a slow refresh must not schedule a second probe and abort it.
+      const timer = setTimeout(async () => {
+        if (this.rearmTimer !== timer || !this.routed()) return;
+        try {
+          await this.auth.probe(this.activePort, "arm", this.sessionToken);
+        } catch {
+          if (this.rearmTimer !== timer || !this.routed()) return;
+          // Chrome can drop the refresh without sending onProxyError. Restore
+          // the probe-only PAC and use the normal authenticated retry path.
+          this.auth.invalidateReadiness();
+          this.appliedKey = "";
+          this.flush();
+          return;
+        }
+        if (this.rearmTimer !== timer) return;
         this.rearmTimer = undefined;
-        if (!this.routed()) return;
-        // A rebuilt PAC stays blocked until a refresh succeeds. Proxy errors
-        // report an unreachable helper; keep refreshing while routing is active.
-        void this.auth.probe(this.activePort, "arm", this.sessionToken)
-          .catch(() => {})
-          .then(() => this.syncSession());
+        this.syncSession();
       }, REARM_INTERVAL_MS);
+      this.rearmTimer = timer;
     }
     const value = routed && this.incognitoOpen ? this.incognito : null;
     const key = value ? JSON.stringify(value) : "";

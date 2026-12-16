@@ -189,9 +189,9 @@ export async function clickToggleForLabel(page, label) {
   }
 }
 
-export async function waitForRequest(nativeHost, cmd, predicate = () => true) {
+export async function waitForRequest(nativeHost, cmd, predicate = () => true, timeoutMs = 5_000) {
   const start = Date.now();
-  while (Date.now() - start < 5_000) {
+  while (Date.now() - start < timeoutMs) {
     const request = nativeHost
       .readRequests()
       .find((entry) => entry.msg.cmd === cmd && predicate(entry.msg));

@@ -329,10 +329,15 @@ function mockSource(baseUrl, initialControl) {
           throw new Error(failureMessage(control.nativeFailure));
         }
         void logRequest(msg);
-        queueMicrotask(() => {
+        const respond = () => {
           const reply = replyForRequest(msg, control);
           if (reply) onMessage.dispatch(reply);
-        });
+        };
+        if (msg.cmd === "init" && msg.wantRunning && control.restoreDelayMs) {
+          setTimeout(respond, control.restoreDelayMs);
+        } else {
+          queueMicrotask(respond);
+        }
       },
       disconnect() {
         queueMicrotask(() => onDisconnect.dispatch(port));

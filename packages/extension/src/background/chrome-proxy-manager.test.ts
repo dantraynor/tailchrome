@@ -48,24 +48,42 @@ describe("ChromeProxyManager", () => {
   });
 
   describe("apply", () => {
-    it("requests a worker wake only while authenticated routing is active", async () => {
+    it("preserves an inherited wake through startup, helper loss and reauthentication", async () => {
       const wake = vi.fn();
       const manager = new ChromeProxyManager(wake);
+      const startup = baseState({ backendState: "NoState", proxyPort: null });
+      manager.apply(new RoutingProtection().decorate(startup));
       manager.apply(baseState());
-      expect(wake).not.toHaveBeenCalledWith(true);
+      expect(wake).not.toHaveBeenCalled();
 
       const session = { port: 1055, username: "fixture", password: "fixture-credential-".repeat(3) };
       manager.setProxySession(session);
       manager.apply(baseState());
-      expect(wake).toHaveBeenLastCalledWith(false);
+      expect(wake).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(wake).toHaveBeenLastCalledWith(true));
       manager.setProxySession(null);
-      expect(wake).toHaveBeenLastCalledWith(false);
+      manager.apply({
+        ...startup,
+        routingPolicy: { ...policyFromState(baseState()), mode: "blocked", proxyPort: null },
+      });
+      expect(wake).not.toHaveBeenCalledWith(false);
 
+      wake.mockClear();
       manager.setProxySession(session);
       manager.apply(baseState());
       await vi.waitFor(() => expect(wake).toHaveBeenLastCalledWith(true));
+      expect(wake).not.toHaveBeenCalledWith(false);
       manager.apply(baseState({ backendState: "Stopped" }));
+      expect(wake).toHaveBeenLastCalledWith(false);
+    });
+
+    it.each(["Stopped", "NeedsLogin"] as const)("clears an inherited wake for a blocked %s profile", backendState => {
+      const wake = vi.fn();
+      const manager = new ChromeProxyManager(wake);
+      manager.apply(baseState({
+        backendState,
+        routingPolicy: { ...policyFromState(baseState()), mode: "blocked", proxyPort: null },
+      }));
       expect(wake).toHaveBeenLastCalledWith(false);
     });
 
@@ -1035,6 +1053,75 @@ describe("Chrome proxy authentication routing bootstrap", () => {
     expect(probes()).toBe(1);
     expect(report).toHaveBeenLastCalledWith({ status: "inactive", message: "" });
     expect(currentRoute("100.100.100.100")).toBe("SYSTEM");
+  });
+
+  it("does not interrupt a slow token refresh when helper status updates arrive", async () => {
+    vi.useFakeTimers();
+    const { manager, responses } = setup();
+    responses[0]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(0);
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await vi.advanceTimersByTimeAsync(3000);
+    const refresh = vi.mocked(fetch).mock.calls.at(-1)![1]!.signal!;
+    manager.apply(baseState());
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(refresh.aborted).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    finish({ status: 204 } as Response);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("restores authentication after an idle refresh fails without a Chrome proxy error", async () => {
+    vi.useFakeTimers();
+    const { report, responses } = setup();
+    responses[0]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ status: "blocked" }));
+    expect(currentRoute("100.100.100.100")).toBe("HTTPS 127.0.0.1:1");
+    expect(probes()).toBe(2);
+    responses[1]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" });
+    expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1055");
+  });
+
+  it("ignores a late refresh failure after a manual disconnect", async () => {
+    vi.useFakeTimers();
+    const { manager, report, responses } = setup();
+    responses[0]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(0);
+    let fail!: (error: Error) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await vi.advanceTimersByTimeAsync(3000);
+    manager.clear();
+    fail(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(report).toHaveBeenLastCalledWith({ status: "inactive", message: "" });
+    expect(currentRoute("100.100.100.100")).toBe("SYSTEM");
+    expect(probes()).toBe(1);
+  });
+
+  it("does not invalidate a replacement session when the old refresh fails late", async () => {
+    vi.useFakeTimers();
+    const { manager, report, responses } = setup();
+    responses[0]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(0);
+    let fail!: (error: Error) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await vi.advanceTimersByTimeAsync(3000);
+    manager.setProxySession({ port: 1055, username: "user", password: "new-session" });
+    manager.apply(baseState());
+    responses[1]!({ status: 204 });
+    await vi.advanceTimersByTimeAsync(0);
+    fail(new TypeError("Old connection lost"));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(probes()).toBe(2);
+    expect(report).toHaveBeenLastCalledWith({ status: "active", message: "" });
+    expect(currentRoute("100.100.100.100")).toBe("PROXY 127.0.0.1:1055");
   });
 
   it("ignores blocked requests after the probe succeeds until Chrome replaces the temporary PAC", async () => {
