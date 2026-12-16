@@ -1,12 +1,126 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/netip"
+	"testing"
+	"testing/synctest"
+	"time"
+
 	"tailscale.com/ipn"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/netmap"
-	"testing"
 )
+
+func TestProxyDialAfterPeerRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name, address                     string
+		callerLimit, readyAt, wantElapsed time.Duration
+		wantErr                           error
+		wantCalls                         int
+	}{
+		{"late peer handshake", "100.96.0.1:80", 30 * time.Second, 16 * time.Second, 16 * time.Second, nil, 1},
+		{"cold peer after dropped SYNs", "100.96.0.1:80", 40 * time.Second, 22 * time.Second, 22 * time.Second, nil, 2},
+		{"unreachable peer", "[fd7a:115c:a1e0::1]:443", 40 * time.Second, 40 * time.Second, 33 * time.Second, context.DeadlineExceeded, 2},
+		{"caller deadline during retry", "100.96.0.1:80", 19 * time.Second, 22 * time.Second, 19 * time.Second, context.DeadlineExceeded, 2},
+		{"caller deadline", "100.96.0.1:80", 5 * time.Second, 16 * time.Second, 5 * time.Second, context.DeadlineExceeded, 1},
+		{"subnet or LAN", "192.168.1.2:80", 30 * time.Second, 16 * time.Second, 15 * time.Second, context.DeadlineExceeded, 1},
+		{"exit node traffic", "203.0.113.9:443", 30 * time.Second, 16 * time.Second, 15 * time.Second, context.DeadlineExceeded, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), tc.callerLimit)
+				defer cancel()
+				time.Sleep(500 * time.Millisecond) // policy validation counts against the budget
+				calls := 0
+				target := netip.MustParseAddrPort(tc.address)
+				conn, err := dialProxyTargets(ctx, start, []netip.AddrPort{target}, func(ctx context.Context, _, address string) (net.Conn, error) {
+					calls++
+					if address != tc.address {
+						t.Errorf("dialed %q, want %q", address, tc.address)
+					}
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(time.Until(start.Add(tc.readyAt))):
+						client, server := net.Pipe()
+						server.Close()
+						return client, nil
+					}
+				})
+				if conn != nil {
+					conn.Close()
+				}
+				synctest.Wait()
+				if !errors.Is(err, tc.wantErr) || (conn != nil) != (tc.wantErr == nil) {
+					t.Errorf("connected=%t, error=%v, want error=%v", conn != nil, err, tc.wantErr)
+				}
+				if elapsed := time.Since(start); calls != tc.wantCalls || elapsed != tc.wantElapsed {
+					t.Errorf("got %d dials in %v, want %d in %v", calls, elapsed, tc.wantCalls, tc.wantElapsed)
+				}
+			})
+		})
+	}
+}
+
+func TestProxyDialMixedTargetsKeepOriginalDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		targets := []netip.AddrPort{
+			netip.MustParseAddrPort("[fd7a:115c:a1e0::1]:443"),
+			netip.MustParseAddrPort("10.0.0.1:443"),
+		}
+		_, err := dialProxyTargets(t.Context(), start, targets, func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if elapsed := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || elapsed != 15*time.Second {
+			t.Fatalf("got %v after %v, want deadline at 15s", err, elapsed)
+		}
+	})
+}
+
+func TestProxyDialRetryRequiresOwnTimeout(t *testing.T) {
+	targets := []netip.AddrPort{netip.MustParseAddrPort("100.96.0.1:80")}
+	for _, failure := range []error{errProxyDestinationDenied, context.DeadlineExceeded, context.Canceled, errors.New("connection refused")} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			calls := 0
+			_, err := dialProxyTargets(t.Context(), time.Now(), targets, func(context.Context, string, string) (net.Conn, error) {
+				calls++
+				return nil, failure
+			})
+			if calls != 1 || !errors.Is(err, failure) {
+				t.Fatalf("got %d dials and %v, want one dial and %v", calls, err, failure)
+			}
+		})
+	}
+}
+
+func TestProxyDialRetryMustPassPolicyAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		target := netip.MustParseAddrPort("[fd7a:115c:a1e0::2]:443")
+		start := time.Now()
+		var calls int
+		_, err := dialProxyTargets(t.Context(), start, []netip.AddrPort{target}, func(ctx context.Context, network, address string) (net.Conn, error) {
+			calls++
+			if network != "tcp" || address != target.String() {
+				t.Errorf("unexpected target %s %s", network, address)
+			}
+			if calls == 1 {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			// The session changed while the original handshake was pending.
+			return nil, errProxyDestinationDenied
+		})
+		if calls != 2 || !errors.Is(err, errProxyDestinationDenied) || time.Since(start) != 16*time.Second {
+			t.Fatalf("got %d dials and %v after %v", calls, err, time.Since(start))
+		}
+	})
+}
 
 func proxyPolicyMap() *netmap.NetworkMap {
 	node := &tailcfg.Node{StableID: "exit", Name: "router.example.ts.net.", Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.0.2/32")},
