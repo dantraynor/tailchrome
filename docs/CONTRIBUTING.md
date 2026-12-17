@@ -105,8 +105,8 @@ tagged source for both a new release and a resumed draft.
 - Publication is a separate protected workflow. It accepts the original
   candidate run ID, release tag, and checksum-manifest digest; downloads those
   exact bytes; repeats structural and signature checks; and waits for
-  exact-hash Defender/Malwarebytes clearance before publishing one coordinated
-  release.
+  exact-hash Windows security clearance, in the lane the workflow reports,
+  before publishing one coordinated release.
 - The production Windows signing job is unavailable until
   [WINDOWS_CODE_SIGNING_POLICY.md](WINDOWS_CODE_SIGNING_POLICY.md) records one
   accepted provider and exact signer subject. Signing cannot silently skip or

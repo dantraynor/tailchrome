@@ -36,7 +36,9 @@ concurrency:
 #
 # Defender evidence runs on a controlled, single-use x64 Windows runner
 # carrying a run-specific tailchrome-defender-${run_id} label. That runner
-# file-scans the exact x64 and ARM64 raw EXEs plus the x64 MSI; native ARM64
+# file-scans the exact x64 and ARM64 raw EXEs plus the x64 MSI, then has a
+# temporary standard user install, repair and remove that MSI and ping the
+# installed helper while Defender behavior monitoring watches; native ARM64
 # runtime smoke is a separate required gate. Its account must be elevated,
 # Defender must support active mode, Microsoft security intelligence and
 # cloud-protection endpoints must be reachable, and the machine must be
@@ -746,17 +748,33 @@ jobs:
             & git rev-parse "HEAD:.github/workflows/release.yml"
           )
           $releaseWorkflowExitCode = $LASTEXITCODE
+          $runtimeCheckOutput = @(
+            & git rev-parse "HEAD:packaging/windows/test-msi-lifecycle.ps1"
+          )
+          $runtimeCheckExitCode = $LASTEXITCODE
+          $runtimeLauncherOutput = @(
+            & git rev-parse "HEAD:packaging/windows/invoke-standard-user-msi-lifecycle.ps1"
+          )
+          $runtimeLauncherExitCode = $LASTEXITCODE
           if ($defenderPolicyExitCode -ne 0 -or
               $releaseWorkflowExitCode -ne 0 -or
+              $runtimeCheckExitCode -ne 0 -or
+              $runtimeLauncherExitCode -ne 0 -or
               $defenderPolicyOutput.Count -ne 1 -or
-              $releaseWorkflowOutput.Count -ne 1) {
+              $releaseWorkflowOutput.Count -ne 1 -or
+              $runtimeCheckOutput.Count -ne 1 -or
+              $runtimeLauncherOutput.Count -ne 1) {
             throw "The Defender policy provenance could not be recorded."
           }
           $defenderPolicyBlobId = ([string]$defenderPolicyOutput[0]).Trim()
           $releaseWorkflowBlobId = ([string]$releaseWorkflowOutput[0]).Trim()
+          $runtimeCheckBlobId = ([string]$runtimeCheckOutput[0]).Trim()
+          $runtimeLauncherBlobId = ([string]$runtimeLauncherOutput[0]).Trim()
           if (
               $defenderPolicyBlobId -notmatch '^[0-9a-f]{40,64}$' -or
-              $releaseWorkflowBlobId -notmatch '^[0-9a-f]{40,64}$') {
+              $releaseWorkflowBlobId -notmatch '^[0-9a-f]{40,64}$' -or
+              $runtimeCheckBlobId -notmatch '^[0-9a-f]{40,64}$' -or
+              $runtimeLauncherBlobId -notmatch '^[0-9a-f]{40,64}$') {
             throw "The Defender policy provenance could not be recorded."
           }
           $bundleRoot = (Resolve-Path .\signed-windows).Path
@@ -785,6 +803,10 @@ jobs:
           $scanAttemptStartedAt = [DateTime]::UtcNow
           $candidateScanStartedAt = $null
           $script:lastNativeScanExitCode = $null
+          $runtimeWorkRoot = Join-Path $env:RUNNER_TEMP "standard-user-msi-lifecycle"
+          $runtimeResultPath = Join-Path $env:RUNNER_TEMP "standard-user-msi-lifecycle.json"
+          $runtimeSummary = $null
+          $runtimeStartedAt = $null
 
           try {
             if ($env:DOWNLOAD_OUTCOME -cne "success") {
@@ -1016,6 +1038,54 @@ jobs:
               throw "Defender reported a new or candidate-related detection."
             }
 
+            # Use the exact MSI and raw helper the way a Windows user would,
+            # under the same Defender configuration: a new standard user
+            # installs, repairs and removes the MSI and pings the installed
+            # helper over native messaging after install and after repair.
+            $runtimeStartedAt = [DateTime]::UtcNow
+            try {
+              & .\packaging\windows\invoke-standard-user-msi-lifecycle.ps1 `
+                -Msi (Join-Path $bundleRoot "tailchrome-helper-windows-x64.msi") `
+                -RawExe (Join-Path $bundleRoot "tailscale-browser-ext-windows-amd64.exe") `
+                -Version $env:RELEASE_TAG `
+                -WorkRoot $runtimeWorkRoot `
+                -ResultPath $runtimeResultPath `
+                -ExpectedMsiSha256 $env:EXPECTED_MSI_SHA256 `
+                -ExpectedRawSha256 $env:EXPECTED_RAW_SHA256 `
+                -TimeoutSeconds 600
+            } finally {
+              if (Test-Path -LiteralPath $runtimeResultPath -PathType Leaf) {
+                $runtimeSummary = Get-Content -LiteralPath $runtimeResultPath -Raw |
+                  ConvertFrom-Json
+              }
+            }
+            $runtimeCompletedAt = [DateTime]::UtcNow
+            if ($null -eq $runtimeSummary -or
+                [string]$runtimeSummary.check -cne "standard-user-msi-lifecycle" -or
+                [string]$runtimeSummary.result -cne "passed" -or
+                [string]$runtimeSummary.account -cne "standard" -or
+                [string]$runtimeSummary.helperVersion -cne $env:RELEASE_TAG -or
+                [string]$runtimeSummary.msiSha256 -cne $env:EXPECTED_MSI_SHA256 -or
+                [string]$runtimeSummary.rawSha256 -cne $env:EXPECTED_RAW_SHA256 -or
+                @($runtimeSummary.nativeMessaging).Count -ne 2) {
+              throw "The standard-user MSI lifecycle check did not pass for the exact candidate."
+            }
+
+            # Allow delayed behavior and cloud verdicts to arrive, then count
+            # every detection since the baseline, from either phase.
+            Start-Sleep -Seconds 10
+            $newDetections = @(
+              @(Get-MpThreatDetection -ErrorAction Stop) |
+                Where-Object {
+                  $detectionId = [string]$_.DetectionID
+                  [string]::IsNullOrWhiteSpace($detectionId) -or
+                    $baselineDetectionIds -notcontains $detectionId
+                }
+            )
+            if ($newDetections.Count -ne 0) {
+              throw "Defender reported a detection during the standard-user MSI lifecycle check."
+            }
+
             $finalDefenderState = Get-ValidatedDefenderState
             $service = $finalDefenderState.Service
             $status = $finalDefenderState.Status
@@ -1050,7 +1120,7 @@ jobs:
               }
             )
             $summary = [ordered]@{
-              schemaVersion = 1
+              schemaVersion = 2
               result = "clean"
               repository = $env:GITHUB_REPOSITORY
               workflow = $env:GITHUB_WORKFLOW
@@ -1103,9 +1173,26 @@ jobs:
               candidateScanStartedAt = $candidateScanStartedAt.ToString("o")
               scanCompletedAt = [DateTime]::UtcNow.ToString("o")
               files = $files
+              runtime = [ordered]@{
+                check = "standard-user-msi-lifecycle"
+                result = "passed"
+                account = "standard"
+                helperVersion = [string]$runtimeSummary.helperVersion
+                msiSha256 = [string]$runtimeSummary.msiSha256
+                rawSha256 = [string]$runtimeSummary.rawSha256
+                steps = @($runtimeSummary.steps)
+                nativeMessaging = @($runtimeSummary.nativeMessaging)
+                installerPolicy = $runtimeSummary.installerPolicy
+                cleanup = $runtimeSummary.cleanup
+                checkScriptBlobId = $runtimeCheckBlobId
+                launcherScriptBlobId = $runtimeLauncherBlobId
+                newDetectionCount = $newDetections.Count
+                startedAt = $runtimeStartedAt.ToString("o")
+                completedAt = $runtimeCompletedAt.ToString("o")
+              }
             }
             $summary |
-              ConvertTo-Json -Depth 5 |
+              ConvertTo-Json -Depth 8 |
               Set-Content -LiteralPath $evidencePath -Encoding utf8NoBOM
           } catch {
             $scanFailure = $_
@@ -1239,8 +1326,12 @@ jobs:
             if ($null -ne $candidateScanStartedAt) {
               $candidateScanStartedAtString = $candidateScanStartedAt.ToString("o")
             }
+            $runtimeStartedAtString = $null
+            if ($null -ne $runtimeStartedAt) {
+              $runtimeStartedAtString = $runtimeStartedAt.ToString("o")
+            }
             $blockedSummary = [ordered]@{
-              schemaVersion = 1
+              schemaVersion = 2
               result = "blocked"
               repository = $env:GITHUB_REPOSITORY
               workflow = $env:GITHUB_WORKFLOW
@@ -1280,10 +1371,12 @@ jobs:
               detectionCount = $blockedDetections.Count
               detections = $blockedDetections
               files = $blockedFiles
+              runtimeStartedAt = $runtimeStartedAtString
+              runtime = $runtimeSummary
             }
             try {
               $blockedSummary |
-                ConvertTo-Json -Depth 6 |
+                ConvertTo-Json -Depth 8 |
                 Set-Content -LiteralPath $evidencePath -Encoding utf8NoBOM
             } catch {
               Write-Host "Blocked Defender evidence could not be written: $($_.Exception.Message)"
@@ -1449,6 +1542,20 @@ jobs:
           jq -e '
             (.controlledImageId | strings | length > 0) and
             .observedControlledImageId == .controlledImageId
+          ' "$defender_summary" >/dev/null
+          jq -e \
+            --arg tag "$RELEASE_TAG" \
+            --arg msi "$EXPECTED_MSI_SHA256" \
+            --arg raw "$EXPECTED_RAW_SHA256" '
+            .schemaVersion == 2 and
+            .runtime.check == "standard-user-msi-lifecycle" and
+            .runtime.result == "passed" and
+            .runtime.account == "standard" and
+            .runtime.helperVersion == $tag and
+            .runtime.msiSha256 == $msi and
+            .runtime.rawSha256 == $raw and
+            .runtime.newDetectionCount == 0 and
+            ([.runtime.nativeMessaging[] | select(.version == $tag and .pong == true)] | length) == 2
           ' "$defender_summary" >/dev/null
           test "$(jq -r .arm64Exe.sha256 "$signature_summary")" = "$EXPECTED_ARM64_SHA256"
           test "$(jq -r '.files[] | select(.name == "tailscale-browser-ext-windows-arm64.exe") | .sha256' "$defender_summary")" = "$EXPECTED_ARM64_SHA256"

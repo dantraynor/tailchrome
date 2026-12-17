@@ -245,7 +245,7 @@ jobs:
           defender_evidence_hash="$(
             sha256sum "$defender_summary" | cut -d' ' -f1
           )"
-          test "$(jq -r .schemaVersion "$defender_summary")" = "1"
+          test "$(jq -r .schemaVersion "$defender_summary")" = "2"
           test "$(jq -r .result "$defender_summary")" = "clean"
           test "$(jq -r .repository "$defender_summary")" = "$GITHUB_REPOSITORY"
           test "$(jq -r .workflow "$defender_summary")" = "Release Candidate"
@@ -354,6 +354,36 @@ jobs:
               '.files[] | select(.name == $name) | .sha256' "$defender_summary"
           )" = "$msi_hash"
           test "$(jq -r .windowsMsiSha256 "$metadata")" = "$msi_hash"
+
+          # A temporary standard user installed, repaired and removed this
+          # exact MSI on the controlled runner, using the scripts at the tag.
+          runtime_check_blob="$(
+            git rev-parse "$source_sha:packaging/windows/test-msi-lifecycle.ps1"
+          )"
+          runtime_launcher_blob="$(
+            git rev-parse "$source_sha:packaging/windows/invoke-standard-user-msi-lifecycle.ps1"
+          )"
+          jq -e \
+            --arg tag "$RELEASE_TAG" \
+            --arg msi "$msi_hash" \
+            --arg raw "$raw_hash" \
+            --arg check_blob "$runtime_check_blob" \
+            --arg launcher_blob "$runtime_launcher_blob" '
+            .runtime.check == "standard-user-msi-lifecycle" and
+            .runtime.result == "passed" and
+            .runtime.account == "standard" and
+            .runtime.helperVersion == $tag and
+            .runtime.msiSha256 == $msi and
+            .runtime.rawSha256 == $raw and
+            .runtime.newDetectionCount == 0 and
+            .runtime.checkScriptBlobId == $check_blob and
+            .runtime.launcherScriptBlobId == $launcher_blob and
+            (["msiexec /i", "msiexec /fa", "msiexec /x", "uninstall"] - .runtime.steps | length) == 0 and
+            ([.runtime.nativeMessaging[] |
+              select(.version == $tag and .pong == true and .port > 0)] | length) == 2 and
+            (.runtime.startedAt | strings | length > 0) and
+            (.runtime.completedAt | strings | length > 0)
+          ' "$defender_summary" >/dev/null
       - name: Verify final artifact attestations
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -367,6 +397,26 @@ jobs:
               --signer-workflow "$GITHUB_REPOSITORY/$CANDIDATE_WORKFLOW_PATH" \
               --source-ref "refs/tags/$RELEASE_TAG" --deny-self-hosted-runners
           done < "$RUNNER_TEMP/attestation-assets.txt"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Classify the Windows clearance lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          # Run the classifier from this workflow's commit, not the candidate.
+          git show "$GITHUB_SHA:scripts/classify-release.mjs" > "$RUNNER_TEMP/classify-release.mjs"
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
+            --json tagName,publishedAt,isDraft,isPrerelease > "$RUNNER_TEMP/releases.json"
+          node "$RUNNER_TEMP/classify-release.mjs" \
+            --candidate "$RELEASE_TAG" \
+            --releases "$RUNNER_TEMP/releases.json" \
+            --repo . \
+            --json "$RUNNER_TEMP/release-lane.json" \
+            --markdown "$RUNNER_TEMP/release-lane.md"
       - name: Write reviewer summary
         env:
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
@@ -383,6 +433,8 @@ jobs:
             echo '```text'
             cat candidate/release/SHA256SUMS.txt
             echo '```'
+            echo
+            cat "$RUNNER_TEMP/release-lane.md"
           } >> "$GITHUB_STEP_SUMMARY"
 
   validate-windows-signatures:

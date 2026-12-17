@@ -15,6 +15,7 @@
     "test:e2e-utils": "node --test scripts/e2e/*.test.mjs",
     "test:installer": "bash ./scripts/install.test.sh",
     "test:homebrew": "node --test scripts/update-homebrew.test.mjs",
+    "test:release-lane": "node --test scripts/classify-release.test.mjs",
     "typecheck": "pnpm -r typecheck",
     "e2e": "node ./scripts/e2e/run.mjs",
     "e2e:proxy-auth:chrome": "pnpm build:chrome && node scripts/e2e/chrome-proxy-auth.mjs",

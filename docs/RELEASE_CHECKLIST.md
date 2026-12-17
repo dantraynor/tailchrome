@@ -10,6 +10,40 @@ not apply.
 | Release Candidate workflow run ID | `________________` |
 | `SHA256SUMS.txt` SHA-256 | `________________________________________________________________` |
 | Source commit | `________________________________________` |
+| Windows clearance lane | `dependency-patch / full` |
+
+## Release lanes
+
+Every release passes the same automated gates. The lane decides only whether
+the manual Windows 11 desktop pass and the Malwarebytes scan are also required.
+`Publish Helper Release` runs `scripts/classify-release.mjs` from its own
+workflow commit and shows the lane in its summary for the protected reviewer.
+
+- **Dependency-patch.** A patch release whose only changes since the previous
+  published release are Go module requirements in `host/go.mod` and
+  `host/go.sum`, the `version` field of both package manifests, and
+  `docs/releases/<release-tag>.md`. The `tailscale.com` requirement may only
+  move to a newer patch version. The automated Defender file and runtime
+  checks on the controlled runner and the native ARM64 smoke test cover the
+  Windows clearance.
+- **Full.** Every other release, including a `go` directive or toolchain
+  change, a Tailscale minor or major update, and any helper, installer,
+  workflow, or extension change. A release that would otherwise be a
+  dependency patch is full when two dependency-patch releases already followed
+  the last full release, or when that full release was published more than 90
+  days earlier. If the classification fails, the lane is full.
+
+Release timing:
+
+- When a Tailscale security bulletin affects the helper, release its patch as
+  soon as it is available: merge the Renovate pull request, bump the version,
+  add release notes, and tag. Renovate opens Tailscale patch updates
+  immediately and holds minor and major updates for Dependency Dashboard
+  approval.
+- Other upstream patches wait for the next regular monthly release.
+- Every helper release, in either lane, also bumps and submits the extension.
+  The popup compares the helper's version with the extension's, and the
+  installers fetch the latest published helper release.
 
 ## Before candidate creation
 
@@ -31,7 +65,8 @@ not apply.
 - [ ] Restrict the Defender runner group to this repository and `.github/workflows/release.yml` at the approved tag where runner groups are available. For repository-only runners, verify external contributor approval and the host-owned allowlist before registration; labels alone are not access controls.
 - [ ] A clean x64 Windows VM is registered only to this repository with `--ephemeral` and the run-specific `self-hosted`, `Windows`, `X64`, and `tailchrome-defender-<run-id>` labels.
 - [ ] The VM's host-owned pre-job hook permits only the approved repository, workflow, job, run ID, tag, and source SHA and verifies `TAILCHROME_DEFENDER_IMAGE_ID` against the approved snapshot; the VM has no signing credentials or internal-network access.
-- [ ] The controlled runner uses an elevated account, forwards diagnostic logs externally, passes `initialize-windows-defender.ps1 -RunDetectionSmokeTest`, and is destroyed after the job.
+- [ ] The controlled runner runs its jobs as LocalSystem, forwards diagnostic logs externally, passes `initialize-windows-defender.ps1 -RunDetectionSmokeTest`, and is destroyed after the job.
+- [ ] The runner's lifetime leaves about five extra minutes for the standard-user MSI check. That check creates and then removes a temporary local user, logs it on interactively for the check, and while it runs gives that user access to the interactive desktop (`WinSta0\Default`) and sets the Windows Installer `DisableMSI` policy to 0.
 - [ ] The `windows-release-clearance` environment exists with at least one required reviewer.
 - [ ] Signing credentials and identity material are stored only in the provider or repository secret store.
 - [ ] Repository tests, browser tests, host tests, workflow validation, and packaging smoke tests pass.
@@ -78,9 +113,23 @@ not apply.
 ## Exact-hash Windows security clearance
 
 Record evidence outside the shipped product and compare it with the hashes in the waiting publication workflow.
-The automated Defender artifact must come from the controlled runner; repeat
-both scanner checks and the lifecycle checks in the clean Windows 11 VM before
-publication approval.
+
+### Every release: automated checks
+
+The Release Candidate and publication workflows enforce these. Confirm them in
+the evidence.
+
+- [ ] The automated Defender evidence comes from the controlled runner, with current definitions, cloud protection, and behavior monitoring, and no exclusions.
+- [ ] All three final files were scanned before execution, with no detection.
+- [ ] On the same runner, a new standard user installed, repaired, and removed the exact MSI. The installed helper answered native messaging after the install and after the repair, the uninstall kept an unrelated file, and Defender reported no detection (`runtime` in `windows-defender-verification.json`).
+- [ ] Native ARM64 runtime evidence identifies the same final ARM64 executable hash as the candidate.
+- [ ] The ARM64 helper installs, launches through native messaging, upgrades, and unregisters on native ARM64 Windows, including an emulated-shell install.
+
+### Full lane: Windows 11 desktop pass
+
+Skip this part only when the publication summary shows the
+**dependency-patch** lane. Repeat both scanner checks and the lifecycle checks
+in the clean Windows 11 VM before publication approval.
 
 | Check | amd64 EXE result | ARM64 EXE result | x64 MSI result |
 | --- | --- | --- | --- |
@@ -96,8 +145,6 @@ publication approval.
 - [ ] Current Defender definitions and cloud protection were active.
 - [ ] Current Malwarebytes definitions were active.
 - [ ] All three final files were scanned before execution.
-- [ ] Native ARM64 runtime evidence identifies the same final ARM64 executable hash as the candidate.
-- [ ] The ARM64 helper installs, launches through native messaging, upgrades, and unregisters on native ARM64 Windows, including an emulated-shell install.
 - [ ] The MSI installed for a standard user.
 - [ ] Native-host initialization and one normal connection succeeded.
 - [ ] Repair or reinstall succeeded.
@@ -105,7 +152,7 @@ publication approval.
 - [ ] No malware, PUA, or behavioral detection occurred.
 - [ ] Any ordinary signed SmartScreen unknown-reputation prompt is recorded for release notes or support, but is not described as malware.
 
-If either scanner reports malware, PUA, or suspicious behavior, stop. Record the exact hash, detection name, definition version, vendor submission reference, determination, and same-hash retest. Do not approve publication while a determination is pending. A rebuild creates a new candidate and restarts every security check.
+In either lane, if any scanner or the automated runtime check reports malware, PUA, or suspicious behavior, stop. Record the exact hash, detection name, definition version, vendor submission reference, determination, and same-hash retest. Do not approve publication while a determination is pending. A rebuild creates a new candidate and restarts every security check.
 
 ## Protected publication
 
@@ -114,7 +161,7 @@ If either scanner reports malware, PUA, or suspicious behavior, stop. Record the
 - [ ] The run source commit is the supplied release tag commit.
 - [ ] The original `helper-release-candidate` artifact is still available.
 - [ ] Metadata, allowlist, checksums, Windows signatures, and macOS signatures revalidate.
-- [ ] The protected reviewer compared Defender and Malwarebytes evidence with the exact hashes shown in the workflow summary.
+- [ ] The protected reviewer read the Windows clearance lane in the workflow summary and compared the evidence that lane requires with the exact hashes shown there: the automated Defender evidence always, and the desktop pass and Malwarebytes results for the full lane.
 - [ ] The protected reviewer approved `windows-release-clearance`.
 - [ ] A retry byte-compared every existing draft asset and uploaded only missing files.
 - [ ] No asset was overwritten with `--clobber`.
