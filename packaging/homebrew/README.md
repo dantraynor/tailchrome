@@ -7,7 +7,10 @@ latest published release; development version bumps do not update the tap.
 
 ```bash
 brew tap dantraynor/tailchrome
+brew trust dantraynor/tailchrome
 ```
+
+Current Homebrew refuses to load formulae and casks from a third-party tap until you trust it.
 
 **Already tapped the application repository?** If you originally supplied
 `https://github.com/dantraynor/tailchrome` as the tap URL, switch to the dedicated
