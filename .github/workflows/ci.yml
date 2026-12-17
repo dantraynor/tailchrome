@@ -72,6 +72,7 @@ jobs:
       - run: pnpm test:installer
       - run: bash scripts/verify-release-artifacts.test.sh
       - run: pnpm test:homebrew
+      - run: pnpm test:release-lane
       - name: Lint installer shell script
         run: shellcheck scripts/install.sh scripts/install.test.sh
 
@@ -442,7 +443,9 @@ jobs:
           foreach ($path in @(
             ".\scripts\install.ps1",
             ".\scripts\install.test.ps1",
-            ".\packaging\windows\test-arm64-release.ps1"
+            ".\packaging\windows\test-arm64-release.ps1",
+            ".\packaging\windows\test-msi-lifecycle.ps1",
+            ".\packaging\windows\invoke-standard-user-msi-lifecycle.ps1"
           )) {
             $tokens = $null
             $errors = $null
@@ -459,6 +462,105 @@ jobs:
       - name: Run Windows signature verifier tests
         shell: pwsh
         run: pwsh -NoProfile -File .\scripts\verify-windows-signatures.test.ps1
+
+  # The same standard-user lifecycle check that release candidates run on the
+  # controlled Defender runner, here with a development build.
+  msi-lifecycle:
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: host/go.mod
+          cache-dependency-path: host/go.sum
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install WiX
+        shell: pwsh
+        run: dotnet tool install --global wix --version 6.0.2
+      - name: Build a development helper and MSI
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go -C host build -trimpath -ldflags "-X main.version=v0.0.1" -o ..\dist\tailscale-browser-ext-windows-amd64.exe .
+          if ($LASTEXITCODE -ne 0) { throw "go build exited $LASTEXITCODE" }
+          .\packaging\windows\build-msi.ps1 `
+            -Version v0.0.1 `
+            -HelperExe .\dist\tailscale-browser-ext-windows-amd64.exe `
+            -OutPath .\dist\tailchrome-helper-windows-x64.msi `
+            -AllowUnsignedDevelopmentBuild
+      - name: Install, repair and remove the MSI as a new standard user
+        shell: pwsh
+        run: |
+          # The Defender runner's jobs run as LocalSystem, so run the launcher
+          # as LocalSystem too, through a one-time scheduled task.
+          $root = Join-Path $env:RUNNER_TEMP 'msi-lifecycle-system'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $log = Join-Path $root 'launcher.log'
+          $status = Join-Path $root 'status.txt'
+          $wrapper = Join-Path $root 'run.ps1'
+          @'
+          param($Launcher, $Log, $Status, $Msi, $RawExe, $WorkRoot, $ResultPath)
+          $arguments = @{
+            Msi = $Msi; RawExe = $RawExe; Version = 'v0.0.1'
+            WorkRoot = $WorkRoot; ResultPath = $ResultPath; TimeoutSeconds = 600
+          }
+          try {
+            & $Launcher @arguments *> $Log
+            Set-Content -LiteralPath $Status -Value 'passed'
+          } catch {
+            Set-Content -LiteralPath $Status -Value "failed: $($_.Exception.Message)"
+          }
+          '@ | Set-Content -LiteralPath $wrapper
+          $parameters = [ordered]@{
+            Launcher = (Resolve-Path .\packaging\windows\invoke-standard-user-msi-lifecycle.ps1).Path
+            Log = $log
+            Status = $status
+            Msi = (Resolve-Path .\dist\tailchrome-helper-windows-x64.msi).Path
+            RawExe = (Resolve-Path .\dist\tailscale-browser-ext-windows-amd64.exe).Path
+            WorkRoot = Join-Path $env:RUNNER_TEMP 'msi-lifecycle'
+            ResultPath = Join-Path $env:RUNNER_TEMP 'msi-lifecycle.json'
+          }
+          $taskArguments = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$wrapper`"" +
+            (($parameters.GetEnumerator() | ForEach-Object { " -$($_.Key) `"$($_.Value)`"" }) -join '')
+          $taskName = 'Tailchrome MSI lifecycle'
+          $action = New-ScheduledTaskAction -Execute (Get-Process -Id $PID).Path -Argument $taskArguments
+          $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+          $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 15) `
+            -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+          Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings | Out-Null
+          try {
+            $started = Get-Date
+            Start-ScheduledTask -TaskName $taskName
+            do {
+              Start-Sleep -Seconds 5
+              $running = (Get-ScheduledTask -TaskName $taskName).State -eq 'Running'
+              $elapsed = (Get-Date) - $started
+            } while (($running -or $elapsed.TotalSeconds -lt 30) -and $elapsed.TotalMinutes -lt 15)
+            $info = Get-ScheduledTaskInfo -TaskName $taskName
+            Write-Host ('Task finished: last result 0x{0:X8}' -f [long]$info.LastTaskResult)
+          } finally {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+          }
+          $result = if (Test-Path -LiteralPath $status) { (Get-Content -LiteralPath $status -Raw).Trim() } else { 'did not report a result' }
+          if ($result -ne 'passed') { throw "The lifecycle check $result" }
+      - name: Show the lifecycle summary
+        if: always()
+        shell: pwsh
+        run: Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'msi-lifecycle.json') -ErrorAction SilentlyContinue
+      - name: Show the Windows Installer logs
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'msi-lifecycle\logs\msi-logs') -Filter *.log -ErrorAction SilentlyContinue |
+            ForEach-Object { "== $($_.Name)"; Get-Content -LiteralPath $_.FullName }
 
   workflow-static-validation:
     runs-on: ubuntu-latest

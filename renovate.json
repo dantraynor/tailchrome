@@ -4,6 +4,7 @@
   "timezone": "America/New_York",
   "prConcurrentLimit": 3,
   "automerge": false,
+  "osvVulnerabilityAlerts": true,
   "packageRules": [
     {
       "matchManagers": ["npm", "gomod", "github-actions"],
@@ -44,10 +45,26 @@
       "allowedVersions": "/^\\d*[02468]\\./"
     },
     {
-      "description": "Review the Tailscale pin and version-specific pnpm patches individually.",
-      "matchPackageNames": ["tailscale.com", "addons-linter", "@devicefarmer/adbkit"],
+      "description": "Review version-specific pnpm patches individually.",
+      "matchPackageNames": ["addons-linter", "@devicefarmer/adbkit"],
       "dependencyDashboardApproval": true,
       "groupName": null
+    },
+    {
+      "description": "Review Tailscale minor and major updates individually; a helper release with one takes the full Windows clearance lane.",
+      "matchPackageNames": ["tailscale.com"],
+      "matchUpdateTypes": ["minor", "major"],
+      "dependencyDashboardApproval": true,
+      "groupName": null
+    },
+    {
+      "description": "Open Tailscale patch updates right away, on their own, so a security fix can ship as a dependency-patch release (docs/RELEASE_CHECKLIST.md#release-lanes).",
+      "matchPackageNames": ["tailscale.com"],
+      "matchUpdateTypes": ["patch"],
+      "dependencyDashboardApproval": false,
+      "schedule": ["at any time"],
+      "groupName": null,
+      "prPriority": 10
     },
     {
       "description": "The release workflow updates this formula with the verified archive checksum.",

@@ -105,12 +105,15 @@ pwsh -NoProfile -File .\scripts\verify-windows-signatures.test.ps1 `
 
 In signed mode, the release workflow scans both final raw EXEs and the MSI on a single-use x64
 Windows runner with the `self-hosted`, `Windows`, `X64`, and run-specific
-`tailchrome-defender-<run-id>` labels. The GitHub-hosted Windows images
+`tailchrome-defender-<run-id>` labels. The same runner then has a temporary
+standard user install, repair, and remove the MSI with
+`invoke-standard-user-msi-lifecycle.ps1`; CI runs that check on a development
+build whenever packaging changes. The GitHub-hosted Windows images
 evaluated for this release run Defender in passive mode and are not accepted as
 scan evidence.
 
-The runner must be registered only to this repository with `--ephemeral`, use
-an elevated service account, and be provisioned from a current, known-clean
+The runner must be registered only to this repository with `--ephemeral`, run
+its jobs as LocalSystem, and be provisioned from a current, known-clean
 image with active Defender and cloud protection and no scan exclusions. The
 image must set a host-owned `ACTIONS_RUNNER_HOOK_JOB_STARTED` hook that rejects
 any repository, workflow, job, run ID, tag, or source SHA other than the
@@ -142,7 +145,8 @@ successful release candidate. Runner assignment, checkout, or workspace
 preparation failures stop before trustworthy scan evidence can be created.
 
 Final EXE and MSI hashes are generated only after signing and must match the
-Defender and Malwarebytes evidence approved for publication. A validly signed
+Defender evidence, and for full-lane releases the Malwarebytes evidence,
+approved for publication. A validly signed
 SmartScreen unknown-reputation prompt is documented but is not treated as a
 malware detection; an actual malware, PUA, or behavioral detection blocks the
 release.

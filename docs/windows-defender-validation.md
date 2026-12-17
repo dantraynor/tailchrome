@@ -53,8 +53,8 @@ the dedicated resource group, including its disks and network resources.
 
 Defender Antivirus is available on Windows Server. This VM can investigate
 file detections and host the release's controlled x64 scan. It does **not**
-replace the release checklist's clean Windows 11 lifecycle tests or native
-ARM64 tests. Windows client images in Azure have separate license eligibility;
+replace the release checklist's native ARM64 tests, or the clean Windows 11
+lifecycle tests that full-lane releases require. Windows client images in Azure have separate license eligibility;
 Azure credits alone do not establish that eligibility.
 
 - [Azure Windows VM setup](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/quick-create-portal)
@@ -151,7 +151,7 @@ release candidates. Follow the [release checklist](RELEASE_CHECKLIST.md):
    diagnostic logs to storage outside the VM.
 4. After the protected deployment is reviewed, register only to this repository
    with `--ephemeral` and labels `self-hosted,Windows,X64,tailchrome-defender-<run-id>`.
-   Run elevated for the `scan-windows-defender` job, then destroy the VM. Do not
+   Run the `scan-windows-defender` job as LocalSystem, then destroy the VM. Do not
    put the registration token into a snapshot, source file, or evidence report.
 
 ### Install the pre-job hook
@@ -171,8 +171,21 @@ Before trusting a new image, verify on a disposable host that the runner invokes
 the hook and stops before checkout on a mismatch. Retain the external log and
 destroy the host. Offline checks alone do not establish runner isolation.
 
-For the next release, scan the final x64 EXE, ARM64 EXE, and x64 MSI produced by
-that candidate run. Complete the separate Windows 11 and native ARM64 lifecycle
-checks and Malwarebytes review. Publish only the approved bytes through the
+For each release, the job scans the final x64 EXE, ARM64 EXE, and x64 MSI
+produced by that candidate run. It then runs
+`packaging/windows/invoke-standard-user-msi-lifecycle.ps1`: a temporary
+standard user, logged on interactively with its own profile, installs,
+repairs, and removes the exact MSI and pings the installed helper over native
+messaging, and any new Defender detection fails the job. For that check the
+job sets the Windows Installer `DisableMSI` policy to 0, the Windows 11 client
+default, because Windows Server blocks unmanaged per-user installs, and gives
+the user access to the interactive desktop (`WinSta0\Default`), where Windows
+Installer starts custom actions. Afterwards it ends the logon session, removes
+that access, restores the policy, and deletes the user and profile. Run it only
+on a VM that is destroyed afterwards.
+
+Complete the native ARM64 lifecycle checks. For a full-lane release, also
+complete the Windows 11 desktop lifecycle checks and the Malwarebytes review
+([release lanes](RELEASE_CHECKLIST.md#release-lanes)). Publish only the approved bytes through the
 existing protected publication workflow. An unsigned release remains possible;
 the Defender gate applies to both signing modes.

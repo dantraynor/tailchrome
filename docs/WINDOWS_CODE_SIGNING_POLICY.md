@@ -69,8 +69,9 @@ The signed Windows release consists of:
   by the reviewed, GitHub-hosted release workflow and explicitly reviews each
   source revision and signing request before the provider releases a signature.
 - **Release reviewer:** [Daniel Traynor
-  (`dantraynor`)](https://github.com/dantraynor) compares Defender and
-  Malwarebytes results with the exact candidate hashes and approves the
+  (`dantraynor`)](https://github.com/dantraynor) compares the automated
+  Defender evidence, and for full-lane releases the desktop Defender and
+  Malwarebytes results, with the exact candidate hashes and approves the
   protected publication environment.
 
 One person may hold more than one role for a small project, but the workflow's
@@ -133,13 +134,24 @@ hashes in that manifest are the hashes reviewed for security clearance.
 ## Security clearance
 
 A clean signature does not establish that runtime behavior is safe. Before
-publication, both exact final EXEs and the MSI must pass current Defender and
-Malwarebytes file and behavioral checks in the controlled Windows validation
-environment. The ARM64 helper also requires native ARM64 runtime validation;
-an x64 build or cross-compilation alone does not satisfy it. A malware, PUA,
-or behavioral detection blocks publication until
-the vendor returns a clean determination and the same hash passes again with
-current definitions.
+publication, both exact final EXEs and the MSI must pass current Defender file
+checks on the controlled Windows runner. On the same runner, under Defender
+behavior monitoring, a new standard user must install, repair, and uninstall
+the exact MSI, and the installed helper must answer native messaging. The
+ARM64 helper also requires native ARM64 runtime validation; an x64 build or
+cross-compilation alone does not satisfy it.
+
+Full-lane releases also require a manual desktop pass on a clean Windows 11
+machine: current Defender and Malwarebytes file and behavioral checks plus the
+install, use, repair, and uninstall lifecycle. A release is in the
+dependency-patch lane only when, since the previous published release, it
+changes nothing but Go module requirements, package versions, and its release
+notes, and the last full release is at most 90 days and two dependency-patch
+releases old. See [Release lanes](RELEASE_CHECKLIST.md#release-lanes).
+
+In either lane, a malware, PUA, or behavioral detection blocks publication
+until the vendor returns a clean determination and the same hash passes again
+with current definitions.
 
 A validly signed SmartScreen unknown-reputation prompt is documented for users
 but is not itself a malware detection. An invalid signature or an actual
