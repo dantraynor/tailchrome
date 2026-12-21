@@ -101,7 +101,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "WiX installation failed." }
       - name: Submit EXEs to test-signing
         id: sign-executables
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
@@ -166,7 +166,7 @@ jobs:
           path: unsigned-msi/tailchrome-helper-windows-x64.msi
       - name: Submit outer MSI to test-signing
         id: sign-msi
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
