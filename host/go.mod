@@ -6,7 +6,7 @@ require (
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
-	tailscale.com v1.106.5
+	tailscale.com v1.106.8
 )
 
 require (
